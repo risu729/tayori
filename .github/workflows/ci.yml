@@ -1,9 +1,10 @@
 name: CI
-on:
-  pull_request:
+"on":
+  pull_request: {}
   push:
-    branches: [main]
-  workflow_dispatch:
+    branches:
+      - main
+  workflow_dispatch: {}
 permissions: {}
 defaults:
   run:
@@ -54,7 +55,9 @@ jobs:
   deploy:
     name: Deploy Worker
     # Every main push or manual run whose checks pass deploys that commit.
-    needs: [checks, security]
+    needs:
+      - checks
+      - security
     if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -83,14 +86,15 @@ jobs:
         id: current
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
+        run: |-
           current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
           if [[ "${current_sha}" == "${GITHUB_SHA}" ]]; then
             echo "release=true" >> "${GITHUB_OUTPUT}"
           else
             # The newer main head's CI run is queued behind this one and deploys it.
             echo "release=false" >> "${GITHUB_OUTPUT}"
-            echo "Main moved to ${current_sha}; ${GITHUB_SHA} is not deployed." >> "${GITHUB_STEP_SUMMARY}"
+            echo "Main moved to ${current_sha}; ${GITHUB_SHA} is not deployed." \
+              >> "${GITHUB_STEP_SUMMARY}"
           fi
       - name: Deploy the checked Worker
         if: ${{ steps.current.outputs.release == 'true' }}
@@ -112,12 +116,14 @@ jobs:
           {
             printf '### Worker deployment\n\n'
             printf 'Commit: %s\n\n' "${GITHUB_SHA}"
-            printf 'Run: %s/%s/actions/runs/%s\n\n' "${GITHUB_SERVER_URL}" "${GITHUB_REPOSITORY}" "${GITHUB_RUN_ID}"
+            printf 'Run: %s/%s/actions/runs/%s\n\n' "${GITHUB_SERVER_URL}" "${GITHUB_REPOSITORY}" \
+              "${GITHUB_RUN_ID}"
             printf 'The shared action verified the uploaded Worker version at 100%% traffic.\n'
           } >> "${GITHUB_STEP_SUMMARY}"
   actions-timeline:
     name: Generate Actions Timeline
-    needs: [deploy]
+    needs:
+      - deploy
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
