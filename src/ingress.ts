@@ -34,7 +34,7 @@ function checkBody(config: WebhookSourceConfig, body: Uint8Array): boolean {
     return (
       kind === "notification" &&
       typeof messageId === "string" &&
-      /^mail_[a-zA-Z0-9-]{1,128}$/.test(messageId)
+      /^(?:mail|sms)_[a-zA-Z0-9-]{1,128}$/.test(messageId)
     );
   } catch {
     return false;

@@ -111,11 +111,24 @@ describe("ingress verification", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("requires fumi bodies to be a notification with a mail_ messageId", async () => {
+  it("accepts a fumi notification for an SMS", async () => {
+    await activate("grok-b-inbox");
+    const { calls } = mockTarget(() => new Response("ok", { status: 200 }));
+    const body = notification("sms_00000000-0000-4000-8000-000000000000");
+    expect((await worker.fetch(await signedRequest(body, { id: "op_sms-once" }))).status).toBe(200);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.request.url).toBe(
+      "https://grok-b.example.invalid/automations/webhook/synthetic-b",
+    );
+    expect(calls[0]!.body).toBe(body);
+  });
+
+  it("requires fumi bodies to be a notification with a mail_ or sms_ messageId", async () => {
     const { calls } = mockTarget(() => new Response(null, { status: 200 }));
     for (const body of [
       JSON.stringify({ kind: "owner", messageId: "mail_test-0001" }),
       JSON.stringify({ kind: "notification", messageId: "sent_test" }),
+      JSON.stringify({ kind: "notification", messageId: "smsx_test" }),
       JSON.stringify({ kind: "notification" }),
       "not json",
     ]) {
