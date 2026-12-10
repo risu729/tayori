@@ -120,8 +120,9 @@ Deployed configuration, changed only through a reviewed PR:
    - The Standard Webhooks signature checks out with the source's secret, and
      the timestamp is within 300 s.
    - For `fumi`, the body also has `kind: "notification"` and a `messageId`
-     matching `^mail_[a-zA-Z0-9-]{1,128}$`. Other sources get only the size and
-     signature checks.
+     matching `^(?:mail|sms)_[a-zA-Z0-9-]{1,128}$`: a `mail_` ID for mail, an
+     `sms_` ID for an SMS from the owner's phone (fumi ADR 0010). Other sources get
+     only the size and signature checks.
 2. **Deduplicate** on (`source`, `webhook-id`):
    - if it is `forwarded`, return 200;
    - if it is `sending` and still inside its 60 s lock, return 503;
