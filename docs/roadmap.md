@@ -18,13 +18,24 @@ linked evidence.
       [#4](https://github.com/risu729/tayori/pull/4)).
 - [x] Attach the Custom Domain through the first deploy (2026-11-23, read back
       through the API).
-- [ ] Check that Access covers `/mcp` but not `/in/*`.
-- [ ] Register `tayori.takuk.me/mcp` in the owner Portal (two infra PRs and a
-      one-time dashboard authentication).
+- [x] Check that Access covers `/mcp` but not `/in/*` (2026-12-09 17:00 UTC: the
+      owner-only app "Tayori" and the bypass app "Tayori signed ingress" for `/in/*`
+      read back through the API; fumi's signed POST to `/in/fumi` reached the Worker
+      on 2026-12-10).
+- [x] Register `tayori.takuk.me/mcp` in the owner Portal (two infra PRs and a
+      one-time dashboard authentication;
+      [infra#159](https://github.com/risu729/infra/pull/159),
+      [infra#161](https://github.com/risu729/infra/pull/161), dashboard authentication
+      2026-11-23 14:24 UTC; `get_routes` answers through the Portal).
 - [ ] The owner sets `TARGET_GROK_A_INBOX` and `TARGET_GROK_B_INBOX`; the bots' rules
-      add the `set_active` call.
-- [ ] Point fumi's routing destination at `https://tayori.takuk.me/in/fumi`
-      and run an end-to-end check with a real test mail.
+      add the `set_active` call. B and the `set_active` call are done (B active since
+      2026-12-08 22:29 UTC); A is not set yet, so tayori answers 503 while A is
+      active.
+- [x] Point fumi's routing destination at `https://tayori.takuk.me/in/fumi`
+      and run an end-to-end check with a real test mail (live since 2026-12-10 05:31
+      UTC; a real sign-on notice received 05:34:03 UTC was forwarded to
+      `grok-b-inbox` with HTTP 200 at 05:34:17 UTC; see
+      [fumi#305](https://github.com/risu729/fumi/pull/305)).
 
 ## Phase 2: agents wake each other
 
