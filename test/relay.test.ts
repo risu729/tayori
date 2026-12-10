@@ -117,6 +117,10 @@ describe("ingress verification", () => {
     const body = notification("sms_00000000-0000-4000-8000-000000000000");
     expect((await worker.fetch(await signedRequest(body, { id: "op_sms-once" }))).status).toBe(200);
     expect(calls).toHaveLength(1);
+    expect(calls[0]!.request.url).toBe(
+      "https://grok-b.example.invalid/automations/webhook/synthetic-b",
+    );
+    expect(calls[0]!.body).toBe(body);
   });
 
   it("requires fumi bodies to be a notification with a mail_ or sms_ messageId", async () => {

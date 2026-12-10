@@ -36,6 +36,9 @@ linked evidence.
       UTC; a real sign-on notice received 05:34:03 UTC was forwarded to
       `grok-b-inbox` with HTTP 200 at 05:34:17 UTC; see
       [fumi#305](https://github.com/risu729/fumi/pull/305)).
+- [ ] Notify SMS: accept `sms_` IDs from fumi (this change), fumi sends them, the
+      inbox bots' techo rules read them with `read_sms`, and one real SMS is
+      forwarded end to end.
 
 ## Phase 2: agents wake each other
 
