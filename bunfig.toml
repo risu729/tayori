@@ -1,3 +1,7 @@
 [install]
 exact = true
 linker = "isolated"
+# Resolve only versions published at least a day ago, matching the shared Renovate
+# preset's minimumReleaseAge. Its own @risu729 packages update immediately there.
+minimumReleaseAge = "1d"
+minimumReleaseAgeExcludes = ["@risu729/tsconfigs"]
