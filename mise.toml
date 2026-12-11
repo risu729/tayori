@@ -64,7 +64,8 @@ run = "cf workers versions create --prebuilt --mode production --worker tayori -
 
 [tasks.check]
 description = "Run all linters, security checks, and type checking."
-run = "hk check --all --no-progress --no-fail-fast"
+# In GitHub Actions, also report findings as annotations and in the job summary.
+run = "hk check {% if env.GITHUB_ACTIONS is defined %}--github-annotations {% endif %}--all --no-progress --no-fail-fast"
 
 [tasks.ci]
 description = "Run the same checks as GitHub Actions."
