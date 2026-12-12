@@ -1,9 +1,10 @@
 name: CI
-on:
-  pull_request:
+"on":
+  pull_request: {}
   push:
-    branches: [main]
-  workflow_dispatch:
+    branches:
+      - main
+  workflow_dispatch: {}
 permissions: {}
 defaults:
   run:
@@ -28,16 +29,15 @@ jobs:
         with:
           persist-credentials: false
       - name: Install tools
-        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          version: 2026.12.3
-          install_args: --locked
+          version: 2026.12.6
       - name: Check repository
         run: mise run ci
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - name: Validate the checked Worker with the shared deploy action
-        uses: risu729/wrangler-deploy-action@52b0bb0f6c0969897cb84b47f4d5ebc3650f2d0c # v4.0.1
+        uses: risu729/wrangler-deploy-action@c7fc8adbdc5246493dbdecf1983dc88de9aefeae # v4.2.0
         with:
           mode: dry-run
           worker: tayori
@@ -54,7 +54,9 @@ jobs:
   deploy:
     name: Deploy Worker
     # Every main push or manual run whose checks pass deploys that commit.
-    needs: [checks, security]
+    needs:
+      - checks
+      - security
     if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -68,10 +70,9 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Install locked tools
-        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          version: 2026.12.3
-          install_args: --locked
+          version: 2026.12.6
           cache: "false"
       # Install the locked dependencies before any step that holds the token.
       - name: Install locked dependencies
@@ -83,18 +84,19 @@ jobs:
         id: current
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
+        run: |-
           current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
           if [[ "${current_sha}" == "${GITHUB_SHA}" ]]; then
             echo "release=true" >> "${GITHUB_OUTPUT}"
           else
             # The newer main head's CI run is queued behind this one and deploys it.
             echo "release=false" >> "${GITHUB_OUTPUT}"
-            echo "Main moved to ${current_sha}; ${GITHUB_SHA} is not deployed." >> "${GITHUB_STEP_SUMMARY}"
+            echo "Main moved to ${current_sha}; ${GITHUB_SHA} is not deployed." \
+              >> "${GITHUB_STEP_SUMMARY}"
           fi
       - name: Deploy the checked Worker
         if: ${{ steps.current.outputs.release == 'true' }}
-        uses: risu729/wrangler-deploy-action@52b0bb0f6c0969897cb84b47f4d5ebc3650f2d0c # v4.0.1
+        uses: risu729/wrangler-deploy-action@c7fc8adbdc5246493dbdecf1983dc88de9aefeae # v4.2.0
         with:
           mode: production
           worker: tayori
@@ -112,12 +114,14 @@ jobs:
           {
             printf '### Worker deployment\n\n'
             printf 'Commit: %s\n\n' "${GITHUB_SHA}"
-            printf 'Run: %s/%s/actions/runs/%s\n\n' "${GITHUB_SERVER_URL}" "${GITHUB_REPOSITORY}" "${GITHUB_RUN_ID}"
+            printf 'Run: %s/%s/actions/runs/%s\n\n' "${GITHUB_SERVER_URL}" "${GITHUB_REPOSITORY}" \
+              "${GITHUB_RUN_ID}"
             printf 'The shared action verified the uploaded Worker version at 100%% traffic.\n'
           } >> "${GITHUB_STEP_SUMMARY}"
   actions-timeline:
     name: Generate Actions Timeline
-    needs: [deploy]
+    needs:
+      - deploy
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5

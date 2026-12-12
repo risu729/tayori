@@ -39,6 +39,12 @@ Access (2026-11-23). The Portal registration and the targets are not done yet; s
   chosen over 4 and 15 after the misuse cost below, 11:03 UTC). This is
   the owner's estimate, not measured fire demand: on 2026-11-24 Claude wrote 30
   handoffs in techo, all `[fyi]`, and senders fire only for urgent ones.
+- fumi notifies new SMS from the owner's phone through the same rules, classifier
+  and webhook as mail, so `/in/fumi` also accepts an `sms_` messageId; the body is
+  otherwise the same notification (owner, 2026-12-10 13:55 UTC: "smsも同様に…基本
+  メールと同字扱いでよい", "SMS the same way; treat it basically like mail"; fumi
+  [ADR 0010](https://github.com/risu729/fumi/blob/main/docs/adr/0010-sms-from-the-owners-phone.md)).
+  The receiver reads it with fumi's `read_sms` (scope `sms:read`), not `read_email`.
 
 ## Words used here
 
@@ -120,8 +126,9 @@ Deployed configuration, changed only through a reviewed PR:
    - The Standard Webhooks signature checks out with the source's secret, and
      the timestamp is within 300 s.
    - For `fumi`, the body also has `kind: "notification"` and a `messageId`
-     matching `^mail_[a-zA-Z0-9-]{1,128}$`. Other sources get only the size and
-     signature checks.
+     matching `^(?:mail|sms)_[a-zA-Z0-9-]{1,128}$`: a `mail_` ID for mail, an
+     `sms_` ID for an SMS from the owner's phone (see Decisions). Other sources get
+     only the size and signature checks.
 2. **Deduplicate** on (`source`, `webhook-id`):
    - if it is `forwarded`, return 200;
    - if it is `sending` and still inside its 60 s lock, return 503;
@@ -222,7 +229,7 @@ still read the handoff.
   with the owner's own record of the active account. The agent may read git; the relay
   does not.
 - **A switch during a delivery.** A forward that ends `unknown` is resent to the
-  new target, so both accounts may handle the same mail. The receiver's "already
+  new target, so both accounts may handle the same mail or SMS. The receiver's "already
   handled" check reads fumi, not anything local to one account.
 
 ## MCP endpoint

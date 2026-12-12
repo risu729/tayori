@@ -1,23 +1,21 @@
 #:schema https://mise.jdx.dev/schema/mise.json
 
-min_version = "2026.11.3"
+min_version = "2026.11.15"
 
 [tools]
 bun = "1.4.5"
-node = "26.14.0"
-hk = "2.15.0"
-"npm:oxlint" = "1.96.0"
-oxfmt = "0.75.0"
+node = "26.15.0"
+hk = "2.16.0"
+"npm:oxlint" = "1.97.0"
+oxfmt = "0.82.0"
 jactionlint = "v2.7.1"
 shellcheck = "0.12.0"
 ghalint = "1.6.0"
 pinact = "5.0.2"
 zizmor = "1.33.1"
-tombi = "1.11.3"
-rumdl = "v0.3.11"
-yamlfmt = "0.21.0"
-uv = "0.13.13"
-yamllint = "1.38.0"
+tombi = "1.12.0"
+rumdl = "v0.4.1"
+"aqua:owenlamont/ryl" = "0.30.0"
 typos = "1.53.0"
 pkl = "0.33.1"
 betterleaks = "v1.10.1"
@@ -27,9 +25,6 @@ betterleaks = "v1.10.1"
 experimental = true
 lockfile = true
 lockfile_platforms = ["linux-x64", "windows-x64"]
-
-[settings.npm]
-package_manager = "bun"
 
 [env]
 _.path = ["{{config_root}}/node_modules/.bin"]
@@ -66,7 +61,8 @@ run = "cf workers versions create --prebuilt --mode production --worker tayori -
 
 [tasks.check]
 description = "Run all linters, security checks, and type checking."
-run = "hk check --all --no-progress --no-fail-fast"
+# In GitHub Actions, also report findings as annotations and in the job summary.
+run = "hk check {% if env.GITHUB_ACTIONS is defined %}--github-annotations {% endif %}--all --no-progress --no-fail-fast"
 
 [tasks.ci]
 description = "Run the same checks as GitHub Actions."
