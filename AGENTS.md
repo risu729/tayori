@@ -102,7 +102,8 @@ document never overrides a rule here.
 
 - Keep the scope of a task explicit. Merging to main deploys the Worker, so
   merging is a production change.
-- Keep tasks in mise rather than package.json scripts. Keep CI actions SHA-pinned.
+- Keep tasks in mise rather than package.json scripts. Reference CI actions by release
+  tag and lock them in `.github/workflows/actions.lock`.
 - Use the locked cf CLI and native cloudflare.config.ts configuration.
 - Use synthetic fixtures. Never commit target URLs, keys, signing secrets,
   account identifiers, tokens or message content.
