@@ -46,11 +46,12 @@ document never overrides a rule here.
 
 ## Configuration defaults
 
-- Do not set a configuration option to the value its tool already uses. Leave it unset
-  unless the repository needs a different value. This covers every tool configuration
-  here, including `.github/renovate.json`, `mise.toml`, `hk.pkl`, `tsconfig.json`,
-  `bunfig.toml` and the linter and formatter configurations. Check the default in the
-  tool's source at the version in use, not in its documentation.
+- Do not set a configuration option to the value its tool already uses. Leave it
+  unset unless the repository needs a different value. This covers every tool
+  configuration here, including `.github/renovate.json`, `mise.toml`, `hk.pkl`,
+  `tsconfig.json`, `bunfig.toml` and the linter and formatter configurations.
+  Check the default in the tool's source at the version in use, not in its
+  documentation.
 - Keep a value equal to the default when it overrides a different value from
   an extended preset or an earlier rule, such as a Renovate `packageRules`
   entry that restores a default the
@@ -65,8 +66,8 @@ document never overrides a rule here.
 
 - Only the mise deps provider `[deps.bun]` in `mise.toml` installs the
   `package.json` dependencies. With `auto = true`, `mise run` and `mise exec`
-  (including the `hk install --mise` git hooks) run its frozen `bun install` first,
-  and skip it while its sources are unchanged and `node_modules` exists.
+  (including the `hk install --mise` git hooks) run its frozen `bun install`
+  first, and skip it while its sources are unchanged and `node_modules` exists.
 - Set only what differs from the provider's defaults. Its default sources are
   `bun.lock` and `package.json`; `bunfig.toml` is added because its linker
   decides the `node_modules` layout.
@@ -106,8 +107,8 @@ document never overrides a rule here.
 
 - Keep the scope of a task explicit. Merging to main deploys the Worker, so
   merging is a production change.
-- Keep tasks in mise rather than package.json scripts. Reference CI actions by release
-  tag and lock them in `.github/workflows/actions.lock`.
+- Keep tasks in mise rather than package.json scripts. Reference CI actions by
+  release tag and lock them in `.github/workflows/actions.lock`.
 - Use the locked cf CLI and native cloudflare.config.ts configuration.
 - Use synthetic fixtures. Never commit target URLs, keys, signing secrets,
   account identifiers, tokens or message content.

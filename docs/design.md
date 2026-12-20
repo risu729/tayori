@@ -5,16 +5,17 @@ delivery, or an agent fires an `mcp` source through MCP; the relay verifies it,
 deduplicates it and forwards it to the target that is active for that source's
 route. The name comes from _tayori_ (便り, a letter or news).
 
-Status: the request path, the Relay Durable Object and the MCP tools are implemented
-with synthetic tests (`fire` added 2026-11-28) and deployed on `tayori.takuk.me` behind
-Access (2026-11-23). The Portal registration and the targets are not done yet; see
+Status: the request path, the Relay Durable Object and the MCP tools are
+implemented with synthetic tests (`fire` added 2026-11-28) and deployed on
+`tayori.takuk.me` behind Access (2026-11-23). The Portal registration and the
+targets are not done yet; see
 [the roadmap](roadmap.md).
 
 ## Decisions
 
-- The relay is generic, not tied to one receiver. Sources, targets and routes are
-  deployed configuration; more accounts and receivers other than Grok may come
-  (owner, 2026-11-21 17:22 UTC).
+- The relay is generic, not tied to one receiver. Sources, targets and routes
+  are deployed configuration; more accounts and receivers other than Grok may
+  come (owner, 2026-11-21 17:22 UTC).
 - The active target is set at runtime through MCP `set_active`. The relay never
   reads git or any other repository (owner, 2026-11-22 14:23 UTC).
 - The first build is minimal: `/in/fumi` with a `one` route, Standard Webhooks
@@ -28,9 +29,9 @@ Access (2026-11-23). The Portal registration and the targets are not done yet; s
   tool `fire`, and what can be fired and where it goes stays in this reviewed
   configuration, never in the call. The first two are `to-claude` (a claude.ai
   Project routine) and `to-grok` (the active account's desk automation, separate
-  from fumi's inbox receiver). The message itself stays in techo `bin/w handoff`;
-  tayori carries only the handoff id (owner, 2026-11-28 07:28, 07:38 and 07:39
-  UTC, after an independent review of the proposal).
+  from fumi's inbox receiver). The message itself stays in techo
+  `bin/w handoff`; tayori carries only the handoff id (owner, 2026-11-28 07:28,
+  07:38 and 07:39 UTC, after an independent review of the proposal).
 - fumi's targets are named after the bot that receives them, `grok-a-inbox` and
   `grok-b-inbox`, like the `-desk` targets (owner, 2026-11-28 08:54 UTC).
 - The `fire` limits are raised from 6 an hour and 20 a day to 12 and 50 for
@@ -39,18 +40,21 @@ Access (2026-11-23). The Portal registration and the targets are not done yet; s
   chosen over 4 and 15 after the misuse cost below, 11:03 UTC). This is
   the owner's estimate, not measured fire demand: on 2026-11-24 Claude wrote 30
   handoffs in techo, all `[fyi]`, and senders fire only for urgent ones.
-- fumi notifies new SMS from the owner's phone through the same rules, classifier
-  and webhook as mail, so `/in/fumi` also accepts an `sms_` messageId; the body is
-  otherwise the same notification (owner, 2026-12-10 13:55 UTC: "smsも同様に…基本
-  メールと同字扱いでよい", "SMS the same way; treat it basically like mail"; fumi
+- fumi notifies new SMS from the owner's phone through the same rules,
+  classifier and webhook as mail, so `/in/fumi` also accepts an `sms_`
+  messageId; the body is otherwise the same notification (owner, 2026-12-10
+  13:55 UTC: "smsも同様に…基本 メールと同字扱いでよい", "SMS the same way; treat
+  it basically like mail"; fumi
   [ADR 0010](https://github.com/risu729/fumi/blob/main/docs/adr/0010-sms-from-the-owners-phone.md)).
-  The receiver reads it with fumi's `read_sms` (scope `sms:read`), not `read_email`.
+  The receiver reads it with fumi's `read_sms` (scope `sms:read`), not
+  `read_email`.
 
 ## Words used here
 
-- **Source**: a sender. A `webhook` source POSTs into `/in/<source>`, for example
-  `fumi`; an `mcp` source is fired through the MCP tool `fire`, for example
-  `to-claude`. Each source has exactly one route, named after the source.
+- **Source**: a sender. A `webhook` source POSTs into `/in/<source>`, for
+  example `fumi`; an `mcp` source is fired through the MCP tool `fire`, for
+  example `to-claude`. Each source has exactly one route, named after the
+  source.
 - **Target**: a URL the relay forwards to, for example `grok-b-inbox`.
 - **Route**: which targets a source's deliveries go to, and how. The first build
   has only `one`: a single active target.
@@ -95,9 +99,9 @@ Deployed configuration, changed only through a reviewed PR:
 
 - `TARGET_CLAUDE` holds
   `{"url":"https://api.anthropic.com/v1/claude_code/routines/trig_<id>/fire","key":"sk-ant-oat01-…"}`
-  for the claude.ai routine that receives `to-claude`. The routine's token only fires
-  that routine (owner, 2026-11-28 07:36 UTC). A `claude-routine` target must use host
-  `api.anthropic.com` with no port or query and that path.
+  for the claude.ai routine that receives `to-claude`. The routine's token only
+  fires that routine (owner, 2026-11-28 07:36 UTC). A `claude-routine` target
+  must use host `api.anthropic.com` with no port or query and that path.
 
 - `SOURCE_FUMI_SECRET` is the Standard Webhooks secret that fumi signs with.
 
@@ -114,8 +118,8 @@ Deployed configuration, changed only through a reviewed PR:
   ```
 
 - A deploy never changes the active target. A `one` route with no active target
-  answers 503, so the source retries. A `one` route that lists exactly one target
-  uses it without an active-target row.
+  answers 503, so the source retries. A `one` route that lists exactly one
+  target uses it without an active-target row.
 
 ## Request path
 
@@ -127,8 +131,8 @@ Deployed configuration, changed only through a reviewed PR:
      the timestamp is within 300 s.
    - For `fumi`, the body also has `kind: "notification"` and a `messageId`
      matching `^(?:mail|sms)_[a-zA-Z0-9-]{1,128}$`: a `mail_` ID for mail, an
-     `sms_` ID for an SMS from the owner's phone (see Decisions). Other sources get
-     only the size and signature checks.
+     `sms_` ID for an SMS from the owner's phone (see Decisions). Other sources
+     get only the size and signature checks.
 2. **Deduplicate** on (`source`, `webhook-id`):
    - if it is `forwarded`, return 200;
    - if it is `sending` and still inside its 60 s lock, return 503;
@@ -145,14 +149,14 @@ Deployed configuration, changed only through a reviewed PR:
    - 2xx: `forwarded`.
    - 429, 3xx or any 5xx, or a network error before the request was sent: clear
      the record, so the next attempt resends.
-   - Any other 4xx, such as 400, 401, 403, 404 or 413: clear the record and log a
-     configuration error. A 401 can also mean a disabled trigger.
+   - Any other 4xx, such as 400, 401, 403, 404 or 413: clear the record and log
+     a configuration error. A 401 can also mean a disabled trigger.
    - A timeout after the request was sent: `unknown`. The next attempt resends,
      which may cause a duplicate run that the receiver absorbs.
 5. **Answer the source.** Return 200 when the delivery is `forwarded`.
    Otherwise, including when the Relay itself fails, return 503. If saving a
-   `forwarded` record fails, the source may see an error and resend; the receiver
-   absorbs the duplicate.
+   `forwarded` record fails, the source may see an error and resend; the
+   receiver absorbs the duplicate.
 
 The time budget is 3 s plus about 0.3 s, under fumi's 5 s webhook timeout.
 
@@ -173,9 +177,9 @@ matching `^[a-z0-9][a-z0-9-]{0,31}-[0-9]{8}-[0-9]{3,4}$`, such as
    - `forwarded`: answer `already_forwarded` with the first send time;
    - `sending` inside its lock: answer `unavailable`;
    - `unknown`, or `sending` past its lock: answer `unknown`. No receiver has an
-     idempotency key, so a send that may have arrived is never repeated; a missed
-     wake is picked up by the receiver's scheduled check, while a repeat would
-     start a second session.
+     idempotency key, so a send that may have arrived is never repeated; a
+     missed wake is picked up by the receiver's scheduled check, while a repeat
+     would start a second session.
 3. **Limit.** Sends in the rolling hour and day are counted in a `fires` table.
    Over either limit, answer `rate_limited`. The slot and the `sending` row are
    written in one synchronous block before the send, so concurrent fires cannot
@@ -185,13 +189,13 @@ matching `^[a-z0-9][a-z0-9-]{0,31}-[0-9]{8}-[0-9]{3,4}$`, such as
    - `bearer`: `{"source":"to-grok","handoffId":"claude-20261128-001"}` with the
      `webhook-id` header `mcp_<handoffId>`;
    - `claude-routine`: `{}` with `anthropic-version: 2023-06-01` and
-     `anthropic-beta: experimental-cc-routine-2026-04-01`, and no `webhook-id`. A
-     Project routine answers a body with `text` with 403 "this project is paused"
-     (anthropics/claude-code
+     `anthropic-beta: experimental-cc-routine-2026-04-01`, and no `webhook-id`.
+     A Project routine answers a body with `text` with 403 "this project is
+     paused" (anthropics/claude-code
      [#102874](https://github.com/anthropics/claude-code/issues/102874) and
-     [#112401](https://github.com/anthropics/claude-code/issues/112401)), while `{}`
-     opened a new Project thread (2026-11-28 06:29 UTC). The receiver reads its handoffs
-     from techo.
+     [#112401](https://github.com/anthropics/claude-code/issues/112401)), while
+     `{}` opened a new Project thread (2026-11-28 06:29 UTC). The receiver reads
+     its handoffs from techo.
    - The timeout is the target's `timeoutMs` (10 s for `claude`), else 3 s.
 5. **Answer.** `forwarded`, or `unknown` for a timeout or a failed call into the
    Relay (it may have sent already), or `unavailable` for any cleared outcome.
@@ -200,37 +204,38 @@ matching `^[a-z0-9][a-z0-9-]{0,31}-[0-9]{8}-[0-9]{3,4}$`, such as
 Each fire is logged with the principal, user agent, source, handoff id and
 outcome, never headers, URL paths, keys or message text.
 
-What an injected Portal client can do with `fire`: wake one of the configured receivers
-up to its limit (about 0.73 % of Grok's weekly limit per `to-grok` wake, or about 22 % a
-day at the daily limit, so sustained misuse uses up the weekly limit that every Grok bot
-on the account shares in about four and a half days; up to 50 Claude Project sessions a
-day for `to-claude`), use up a limit so real wakes get `rate_limited`, or fire a
-predictable future handoff id first, so the real `fire` gets `already_forwarded` with an
-early `firstAt`. It cannot choose a URL, credential, body or unlisted route. In each
-case the wake is lost or delayed, not misdirected, and the receivers' scheduled checks
-still read the handoff.
+What an injected Portal client can do with `fire`: wake one of the configured
+receivers up to its limit (about 0.73 % of Grok's weekly limit per `to-grok`
+wake, or about 22 % a day at the daily limit, so sustained misuse uses up the
+weekly limit that every Grok bot on the account shares in about four and a half
+days; up to 50 Claude Project sessions a day for `to-claude`), use up a limit so
+real wakes get `rate_limited`, or fire a predictable future handoff id first, so
+the real `fire` gets `already_forwarded` with an early `firstAt`. It cannot
+choose a URL, credential, body or unlisted route. In each case the wake is lost
+or delayed, not misdirected, and the receivers' scheduled checks still read the
+handoff.
 
 ## Choosing the active target
 
 `set_active(source, target, leaseUnix)` is an MCP tool.
 
 - **Who calls it.** Only a Grok scheduled run on the active account calls it,
-  passing its own target and the unix time of its lease, once for `fumi` and once
-  for `to-grok` with its desk target. Webhook-started runs and
-  inactive accounts never call it.
-- **What the relay accepts.** It refuses a `leaseUnix` older than the stored one,
-  so two accounts cannot flip the route back and forth, and a target that the
-  route does not list. At an equal `leaseUnix` it refuses a different target. It
-  also refuses a `leaseUnix` more than 5 minutes in the future, since the lease
-  time is when the lease was recorded and a future one would block the real
-  holder until then.
-- **Staleness.** Nothing switches automatically. Every forward logs the age of `setAt`,
-  and a daily agent check compares the relay's active targets (`fumi` and `to-grok`)
-  with the owner's own record of the active account. The agent may read git; the relay
-  does not.
+  passing its own target and the unix time of its lease, once for `fumi` and
+  once for `to-grok` with its desk target. Webhook-started runs and inactive
+  accounts never call it.
+- **What the relay accepts.** It refuses a `leaseUnix` older than the stored
+  one, so two accounts cannot flip the route back and forth, and a target that
+  the route does not list. At an equal `leaseUnix` it refuses a different
+  target. It also refuses a `leaseUnix` more than 5 minutes in the future, since
+  the lease time is when the lease was recorded and a future one would block the
+  real holder until then.
+- **Staleness.** Nothing switches automatically. Every forward logs the age of
+  `setAt`, and a daily agent check compares the relay's active targets (`fumi`
+  and `to-grok`) with the owner's own record of the active account. The agent
+  may read git; the relay does not.
 - **A switch during a delivery.** A forward that ends `unknown` is resent to the
-  new target, so both accounts may handle the same mail or SMS. The receiver's "already
-  handled" check reads fumi, not anything local to one account.
+  new target, so both accounts may handle the same mail or SMS. The receiver's
+  "already handled" check reads fumi, not anything local to one account.
 
 ## MCP endpoint
 
@@ -265,29 +270,30 @@ Custom Domain, as risu729/infra's application domain delivery expects. The
 `production` Environment's `CLOUDFLARE_API_TOKEN` has Individual Workers Editor
 on `tayori` and Workers Routes Write on `takuk.me`; its metadata lives in infra.
 
-The Worker was created once through the Cloudflare API as a placeholder that returns
-404, with the `Relay` SQLite class migration, so the token could be scoped to it (owner
-approval, 2026-11-22 15:16 UTC). The domain was not attached by hand. The first Deploy
-Worker run (2026-11-23 02:33 UTC) stopped because `cf workers versions create` in CI
-refuses to replace a Worker last updated through the script API. A temporary `Bootstrap`
-workflow replaced it once with `cf deploy --force`
-([run 45101831603](https://github.com/risu729/tayori/actions/runs/45101831603), 02:45
-UTC), which also attached the Custom Domain; the normal job then deployed (run
-45102502321) and the workflow was removed. Setting Worker secrets through the API keeps
-the `cf_cli` source, so later deploys are unaffected.
-
-Set secrets through the API or `cf`, not the Cloudflare dashboard. Secrets added in
-the dashboard on 2026-11-28 (09:22 and 09:24 UTC) made `dash` the Worker's last
-deployment source, and the next strict deploy
-([run 46138427543](https://github.com/risu729/tayori/actions/runs/46138427543))
-stopped on the `RELAY` binding's `script_name`, which the API never returns. With a
-`dash` source, `cf deploy --force` also stops, because it reads the Worker's routes and
-Custom Domains, which the CI token cannot. A settings PATCH through the API that
-restated the `Relay` export (11:30 UTC, owner approval) made the source `api`, a
-temporary `Redeploy` workflow then deployed the checked main commit once with
+The Worker was created once through the Cloudflare API as a placeholder that
+returns 404, with the `Relay` SQLite class migration, so the token could be
+scoped to it (owner approval, 2026-11-22 15:16 UTC). The domain was not attached
+by hand. The first Deploy Worker run (2026-11-23 02:33 UTC) stopped because
+`cf workers versions create` in CI refuses to replace a Worker last updated
+through the script API. A temporary `Bootstrap` workflow replaced it once with
 `cf deploy --force`
-([run 46140673163](https://github.com/risu729/tayori/actions/runs/46140673163)), which
-keeps the secrets, and the workflow was removed.
+([run 45101831603](https://github.com/risu729/tayori/actions/runs/45101831603),
+02:45 UTC), which also attached the Custom Domain; the normal job then deployed
+(run 45102502321) and the workflow was removed. Setting Worker secrets through
+the API keeps the `cf_cli` source, so later deploys are unaffected.
+
+Set secrets through the API or `cf`, not the Cloudflare dashboard. Secrets added
+in the dashboard on 2026-11-28 (09:22 and 09:24 UTC) made `dash` the Worker's
+last deployment source, and the next strict deploy
+([run 46138427543](https://github.com/risu729/tayori/actions/runs/46138427543))
+stopped on the `RELAY` binding's `script_name`, which the API never returns.
+With a `dash` source, `cf deploy --force` also stops, because it reads the
+Worker's routes and Custom Domains, which the CI token cannot. A settings PATCH
+through the API that restated the `Relay` export (11:30 UTC, owner approval)
+made the source `api`, a temporary `Redeploy` workflow then deployed the checked
+main commit once with `cf deploy --force`
+([run 46140673163](https://github.com/risu729/tayori/actions/runs/46140673163)),
+which keeps the secrets, and the workflow was removed.
 
 ## Later, when a real need exists
 
