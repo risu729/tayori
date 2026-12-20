@@ -1,6 +1,8 @@
-amends "https://raw.githubusercontent.com/risu729/hk-config/v9.1.0/presets.pkl"
+amends
+  "https://raw.githubusercontent.com/risu729/hk-config/f3761d0450148c540024598054cd46f05fc42736/presets.pkl"
 
-import "https://raw.githubusercontent.com/risu729/hk-config/v9.1.0/helpers.pkl"
+import
+  "https://raw.githubusercontent.com/risu729/hk-config/f3761d0450148c540024598054cd46f05fc42736/helpers.pkl"
 
 local picked =
   helpers.withNativeOxfmt(
@@ -18,23 +20,15 @@ local picked =
       "hk-validate"
       "pkl"
       "betterleaks"
-      // Last, so the types step below joins its run group: hk ignores `depends` on a step
-      // outside the group, and a step added to `picked` goes after every picked one.
       "tsc"
     }),
   )
 
-local tsc = picked["tsc"] as Step
-
-steps = (picked) {
-  // tsc reads the Worker types that `cf workers types` writes to .cloudflare/types, which Git
-  // ignores. The mise task also installs node_modules first ([deps.bun]), which has tsc.
-  ["types"] = new Step {
-    glob = tsc.glob
-    check = "mise run types"
-    hide = true
-  }
-  ["tsc"] = (tsc) {
-    depends = List("types")
-  }
+steps = (helpers.withWorkerTypes(picked, "types")) {
+  ["oxlint"] =
+    helpers.oxlintWith(
+      helpers.workerLint + List("--disable-oxc-plugin", "--disable-unicorn-plugin"),
+    )
+  ["oxfmt"] { exclude = picked["oxfmt"].exclude + List("bun.lock", "mise.lock") }
+  ["rumdl"] = helpers.markdown(helpers.prose, List("node_modules/**", ".cloudflare/**"))
 }
