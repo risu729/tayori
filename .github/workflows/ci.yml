@@ -10,11 +10,14 @@ defaults:
   run:
     shell: bash
 # A newer PR push cancels the older run. Main runs never cancel a running one,
-# because it may be deploying. They run one at a time in push order; GitHub keeps
-# only the latest queued run, so the newest main commit is deployed last when its
-# checks pass. A run whose commit is no longer the main head deploys nothing.
+# because it may be deploying. They run one at a time in push order; GitHub
+# keeps only the latest queued run, so the newest main commit is deployed last
+# when its checks pass. A run whose commit is no longer the main head deploys
+# nothing.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: >-
+    ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref
+    }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   checks:
@@ -46,10 +49,13 @@ jobs:
   security:
     name: Security
     # The CodeQL gate before a production deployment.
-    if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+      }}
     permissions:
       contents: read
-      security-events: write  # Allow the called CodeQL workflow to publish results.
+      # Allow the called CodeQL workflow to publish results.
+      security-events: write
     uses: $/.github/workflows/codeql.yml
   deploy:
     name: Deploy Worker
@@ -57,7 +63,9 @@ jobs:
     needs:
       - checks
       - security
-    if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+      }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
@@ -85,13 +93,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |-
-          current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          current_sha="$(gh api \
+            "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
           if [[ "${current_sha}" == "${GITHUB_SHA}" ]]; then
             echo "release=true" >> "${GITHUB_OUTPUT}"
           else
-            # The newer main head's CI run is queued behind this one and deploys it.
+            # The newer main head's CI run is queued behind this one and deploys
+            # it.
             echo "release=false" >> "${GITHUB_OUTPUT}"
-            echo "Main moved to ${current_sha}; ${GITHUB_SHA} is not deployed." \
+            echo \
+              "Main moved to ${current_sha}; ${GITHUB_SHA} is not deployed." \
               >> "${GITHUB_STEP_SUMMARY}"
           fi
       - name: Deploy the checked Worker
@@ -104,7 +115,8 @@ jobs:
           production-strategy: versions
           # The app repository owns its Custom Domain (risu729/infra
           # docs/application-domain-delivery.md): every deploy reconciles
-          # cloudflare.config.ts triggers, including workers.dev and preview URLs.
+          # cloudflare.config.ts triggers, including workers.dev and preview
+          # URLs.
           deploy-triggers: 'true'
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -114,9 +126,11 @@ jobs:
           {
             printf '### Worker deployment\n\n'
             printf 'Commit: %s\n\n' "${GITHUB_SHA}"
-            printf 'Run: %s/%s/actions/runs/%s\n\n' "${GITHUB_SERVER_URL}" "${GITHUB_REPOSITORY}" \
+            printf 'Run: %s/%s/actions/runs/%s\n\n' "${GITHUB_SERVER_URL}" \
+              "${GITHUB_REPOSITORY}" \
               "${GITHUB_RUN_ID}"
-            printf 'The shared action verified the uploaded Worker version at 100%% traffic.\n'
+            echo 'The shared action verified the uploaded Worker version' \
+              'at 100% traffic.'
           } >> "${GITHUB_STEP_SUMMARY}"
   actions-timeline:
     name: Generate Actions Timeline
