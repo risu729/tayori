@@ -1,5 +1,5 @@
 name: CI
-"on":
+'on':
   pull_request: {}
   push:
     branches:
@@ -49,7 +49,7 @@ jobs:
     if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
     permissions:
       contents: read
-      security-events: write # Allow the called CodeQL workflow to publish results.
+      security-events: write  # Allow the called CodeQL workflow to publish results.
     uses: $/.github/workflows/codeql.yml
   deploy:
     name: Deploy Worker
@@ -73,7 +73,7 @@ jobs:
         uses: jdx/mise-action@v5.6.2
         with:
           version: 2026.12.12
-          cache: "false"
+          cache: 'false'
       # Install the locked dependencies before any step that holds the token.
       - name: Install locked dependencies
         run: mise deps
@@ -105,7 +105,7 @@ jobs:
           # The app repository owns its Custom Domain (risu729/infra
           # docs/application-domain-delivery.md): every deploy reconciles
           # cloudflare.config.ts triggers, including workers.dev and preview URLs.
-          deploy-triggers: "true"
+          deploy-triggers: 'true'
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
       - name: Record the deployed commit
@@ -126,6 +126,6 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
-      actions: read # Read this run's jobs for the timeline.
+      actions: read  # Read this run's jobs for the timeline.
     steps:
       - uses: Kesin11/actions-timeline@v4.0.0

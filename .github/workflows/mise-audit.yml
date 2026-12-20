@@ -1,12 +1,12 @@
 name: mise audit
-"on":
+'on':
   pull_request: {}
   push:
     branches:
       - main
   # Advisories are published after a tool version is locked, so main is checked daily too.
   schedule:
-    - cron: "29 4 * * *"
+    - cron: '29 4 * * *'
 concurrency:
   group: mise-audit-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      security-events: write # Publish the audit to code scanning.
+      security-events: write  # Publish the audit to code scanning.
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -33,7 +33,7 @@ jobs:
         with:
           version: 2026.12.12
           install: false
-          cache: "false"
+          cache: 'false'
       # Exits 1 when a locked tool version has a known advisory, after writing the report.
       - name: Audit tool versions
         run: mise audit --no-global --format sarif > mise-audit.sarif
