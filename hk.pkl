@@ -27,6 +27,5 @@ steps = (helpers.withWorkerTypes(picked, "types")) {
     helpers.oxlintWith(
       helpers.workerLint + List("--disable-oxc-plugin", "--disable-unicorn-plugin"),
     )
-  ["oxfmt"] { exclude = picked["oxfmt"].exclude + List("bun.lock", "mise.lock") }
-  ["rumdl"] = helpers.markdown(helpers.prose, List("node_modules/**", ".cloudflare/**"))
+  ["rumdl"] = helpers.markdown(helpers.prose, List())
 }
