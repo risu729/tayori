@@ -84,6 +84,11 @@ document never overrides a rule here.
 
 ## Pull requests and merging
 
+- The optional `Audit mise tools` job runs on PRs that change mise TOML
+  files, `mise.lock` or the audit workflow, on every push to `main`, daily
+  and on manual dispatch. It checks supported project tools against
+  OSV. Review warnings and code scanning alerts when adding or updating
+  tools. Findings do not block merging. An incomplete audit fails the job.
 - Keep each PR to one independently reviewable scope. Keep the necessary
   implementation, tests and owning documentation together.
 - Run `mise run fix` and `mise run ci` before pushing. Use the locked tools.
