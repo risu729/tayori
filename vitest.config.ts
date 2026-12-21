@@ -32,6 +32,13 @@ export default defineConfig({
             url: "https://api.anthropic.com/v1/claude_code/routines/trig_synthetic0/fire",
             key: "synthetic-key-claude",
           }),
+          TARGET_MUSE: JSON.stringify({
+            nodeId: "gadget-abcdef",
+            vmId: "synthetic-vm",
+            sessionId: "6f1c2d4e-0b7a-4c3e-9f5d-2a8b1e0c7d93",
+            sdkToken: "mgst_" + "A".repeat(43),
+            refreshToken: "synthetic-refresh",
+          }),
           ACCESS_ISSUER: "https://synthetic.cloudflareaccess.com",
           ACCESS_AUDIENCE: "synthetic-app",
           ALLOWED_PRINCIPALS: JSON.stringify(["user:synthetic-owner"]),

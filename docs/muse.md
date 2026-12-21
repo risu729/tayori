@@ -1,0 +1,114 @@
+# Urgent handoffs to Muse
+
+An authenticated sender first writes an urgent handoff addressed to Muse in
+techo and waits for the push. It calls `fire("to-muse", handoffId)` once when
+the writer asks for that wake. The same call shape works for all MCP receivers.
+There is no public HTTP inlet for this source. The Worker does not read the
+repository or forward handoff contents.
+
+## One-time setup
+
+Use a dedicated gadget on the owner's own account. Read the
+[SDK token terms](https://gadgets.muse.ai/sdk-terms) before requesting a token.
+The integration relies on an unsupported service. Keep scheduled checks running.
+
+1. Follow the
+   [pinned Linux SDK setup](https://github.com/meta/muse-gadget-sdk/blob/dfff3ea5e2b97b493b0b6495cb290dd2221662ed/linux/README.md)
+   with the owner's phone, an already connected Bluetooth host and a fresh
+   private SDK state directory. Use the SDK's standalone `musegadget pair` with
+   the SDK token in its protected token file. Select the correct Muse account
+   and VM. Keep the SDK service stopped throughout. A second writer can rotate
+   the device credentials out from under Tayori.
+
+2. On that host, run [the helper](../tools/muse_secret.py) with the same SDK and
+   state directory. Pipe it directly to the
+   [Cloudflare Worker secret API](https://developers.cloudflare.com/api/workers/secrets/methods/update/)
+   for `tayori`. The helper emits the complete JSON request body for one secret.
+   It refuses terminal and regular file output. Keep shell tracing, request
+   dumps and verbose logs off. For example, with an existing protected curl
+   configuration containing the authorization header and the account ID in the
+   environment, run the following in Bash from the repository root.
+
+   ```bash
+   set -o pipefail
+   python3 tools/muse_secret.py | curl -q --fail --silent --show-error \
+     --config "$CF_AUTH_CONFIG" --request PUT --header 'Content-Type: application/json' \
+     --data-binary @- --output /dev/null \
+     "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID:?}/workers/scripts/tayori/secrets"
+   ```
+
+   This updates production. Check the active deployment first. Use a token
+   scoped to the Worker. Keep the dashboard out of the deployment path
+   ([deployment history](design.md#deployment)).
+
+3. `TARGET_MUSE` is a single secret with exactly `nodeId`, `vmId`, `sessionId`,
+   `sdkToken` and `refreshToken`. The helper verifies the device access token
+   with the SDK and pins the selected lease. It generates a new UUID for a
+   dedicated side chat. Never share the pairing with another running gadget.
+   Securely retire the temporary pairing files after verification. A new
+   pairing replaces this secret and starts a new chat.
+
+## Delivery
+
+The [adapter](../src/muse) ports the text path of the
+[Linux SDK](../NOTICE.md) to Workers. The relay allows one Muse send at a
+time. It uses the same initial limits as `to-grok` (six per rolling hour and
+30 per day) and a 20 second budget for the whole exchange. A second concurrent
+Muse wake gets `unavailable` without spending a slot. Other routes continue.
+
+- Refresh device credentials through `api.muse.ai` on first use, after three
+  hours, or once when the API rejects a cached access token. Journal the
+  attempt before sending, back off for five minutes after a failed refresh,
+  and save the new pair before using it. The Relay stores a single AES-GCM
+  ciphertext with a fresh nonce in its SQLite-backed key-value store. The key
+  comes from the bootstrap refresh token using HKDF, scoped to the gadget.
+  A new pairing ignores the old ciphertext. A refresh 401 or an explicit
+  unpair event drops it and blocks further use of that pairing, including
+  after a restart. If the state is lost after rotation, pair again.
+- Get a short-lived bearer only for the pinned VM. Never follow an API
+  redirect or dial an address from the lease. Use TLS to the SDK gateway
+  `hatch.metaaivm.com` and the SDK's Noise XX protocol. A gateway 502, 503 or
+  504 permits one wake. Wait one, two and four seconds between connection
+  attempts with fresh leases, only before sending. Space VM wakes at least
+  30 seconds apart. Persist the SDK's longer holds for throttled or refused
+  requests, including `Retry-After` up to an hour.
+- Register with an empty command set. There is no device command executor,
+  file access, subscription or reply forwarding. Send one fixed instruction
+  with the validated ID to the dedicated text chat. The receiver checks the
+  pending queue for that ID and applies its existing rules. An ID grants no
+  approval. A Portal client can still guess IDs and consume the wake budget.
+- Require a 2xx chat response with a message ID, the exact session ID and
+  `is_thread: true`. A failure before sending or an explicit rejection
+  releases the slot. A lost or ambiguous receipt after sending (including a 5xx)
+  is `unknown` and keeps the slot and deduplication record. Never retry the
+  handoff. A scheduled check can still pick it up.
+
+## Verification
+
+1. `get_routes()` should show `to-muse` active on `muse` with
+   `configured: true`. This verifies the secret shape only.
+2. Use a harmless urgent handoff with a unique completion marker. Check
+   `forwarded`, last status, and the one-slot change. Inspect the dedicated
+   side chat for the ID to distinguish delivery from a scheduled check.
+3. Confirm a matching acknowledgement from Muse in techo. The chat receipt
+   alone says nothing about completion. Keep credentials, chat text and
+   private identifiers out of issue reports.
+4. To disable, remove `TARGET_MUSE` through the API, unpair the gadget in the
+   Muse app and revoke its dedicated SDK token. Other routes are independent.
+   Replace a lost pairing with a new one. Do not replay old wake IDs.
+
+## Offline checks
+
+With `PYTHONPATH` pointing to the pinned SDK's `linux/src` and its Python
+dependencies installed, run the following from the repository root.
+
+```sh
+python3 -m unittest discover -s test -p muse_secret_test.py
+python3 test/muse-peer.py
+mise run fix
+mise run ci
+```
+
+The [synthetic exchange](../test/muse-peer.py) uses the SDK's responder.
+The [Workers tests](../test/muse.test.ts) consume the checked-in fixture,
+so CI needs neither Bluetooth nor a live account.

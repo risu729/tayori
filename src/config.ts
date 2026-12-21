@@ -21,7 +21,8 @@ type SecretName =
   | "TARGET_GROK_B_INBOX"
   | "TARGET_GROK_A_DESK"
   | "TARGET_GROK_B_DESK"
-  | "TARGET_CLAUDE";
+  | "TARGET_CLAUDE"
+  | "TARGET_MUSE";
 
 /** A source that POSTs a Standard Webhooks delivery to `/in/<source>`. */
 export interface WebhookSourceConfig {
@@ -39,7 +40,7 @@ export interface McpSourceConfig {
 }
 export type SourceConfig = WebhookSourceConfig | McpSourceConfig;
 
-export interface TargetConfig {
+export interface HttpTargetConfig {
   /** `bearer`: any HTTPS URL with `Authorization: Bearer`. `claude-routine`: a
    * claude.ai routine's API fire URL, called with an empty JSON body. */
   auth: "bearer" | "claude-routine";
@@ -48,6 +49,9 @@ export interface TargetConfig {
   /** Overrides `LIMITS.forwardTimeoutMs`; only for targets no `webhook` source uses. */
   timeoutMs?: number;
 }
+export type TargetConfig =
+  | HttpTargetConfig
+  | { auth: "muse-gadget"; secret: "TARGET_MUSE"; timeoutMs: number };
 export interface RouteConfig {
   mode: "one";
   targets: readonly string[];
@@ -57,6 +61,7 @@ export const SOURCES: Readonly<Record<string, SourceConfig>> = {
   fumi: { kind: "webhook", secret: "SOURCE_FUMI_SECRET", bodyCheck: "fumi-notification" },
   "to-claude": { kind: "mcp", payload: "handoff-id", limit: { perHour: 12, perDay: 50 } },
   "to-grok": { kind: "mcp", payload: "handoff-id", limit: { perHour: 6, perDay: 30 } },
+  "to-muse": { kind: "mcp", payload: "handoff-id", limit: { perHour: 6, perDay: 30 } },
 };
 export const TARGETS: Readonly<Record<string, TargetConfig>> = {
   "grok-a-inbox": { auth: "bearer", secret: "TARGET_GROK_A_INBOX" },
@@ -64,12 +69,14 @@ export const TARGETS: Readonly<Record<string, TargetConfig>> = {
   "grok-a-desk": { auth: "bearer", secret: "TARGET_GROK_A_DESK" },
   "grok-b-desk": { auth: "bearer", secret: "TARGET_GROK_B_DESK" },
   claude: { auth: "claude-routine", secret: "TARGET_CLAUDE", timeoutMs: 10_000 },
+  muse: { auth: "muse-gadget", secret: "TARGET_MUSE", timeoutMs: 20_000 },
 };
 /** Each source has exactly one route, named after the source. */
 export const ROUTES: Readonly<Record<string, RouteConfig>> = {
   fumi: { mode: "one", targets: ["grok-a-inbox", "grok-b-inbox"] },
   "to-claude": { mode: "one", targets: ["claude"] },
   "to-grok": { mode: "one", targets: ["grok-a-desk", "grok-b-desk"] },
+  "to-muse": { mode: "one", targets: ["muse"] },
 };
 
 export function lookup<T>(table: Readonly<Record<string, T>>, name: string): T | undefined {

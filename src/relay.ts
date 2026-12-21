@@ -6,9 +6,11 @@ import {
   SOURCES,
   TARGETS,
   lookup,
-  type TargetConfig,
+  type HttpTargetConfig,
 } from "./config.ts";
 import { parseTarget, type TargetEndpoint } from "./target.ts";
+import { API_HOST, parseGadget, type Gadget } from "./muse/device.ts";
+import { sendGadget } from "./muse/session.ts";
 
 /** What the source is told: 200 for `forwarded`, 503 (retry) for anything else. */
 export type DeliveryResult = "forwarded" | "retry";
@@ -51,7 +53,7 @@ export interface RouteStatus {
   };
 }
 
-type Outcome =
+export type Outcome =
   | { state: "forwarded"; status: number }
   | { state: "cleared"; status: number | null; reason: string }
   | { state: "unknown"; reason: string };
@@ -88,15 +90,16 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 
-interface Resolved {
+interface HttpTarget {
   target: string;
-  config: TargetConfig;
+  config: HttpTargetConfig;
   endpoint: TargetEndpoint;
 }
+type Resolved = HttpTarget | { gadget: Gadget; timeoutMs: number };
 
 /** POSTs to a target with its authentication and records nothing. */
 async function post(
-  resolved: Resolved,
+  resolved: HttpTarget,
   webhookId: string,
   body: Uint8Array<ArrayBuffer> | string,
 ): Promise<Outcome> {
@@ -133,6 +136,7 @@ async function post(
 /** One instance (named "relay") holds every route, delivery record and target status. */
 export class Relay extends DurableObject<Env> {
   private readonly sql: SqlStorage;
+  private museSending = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -176,6 +180,10 @@ export class Relay extends DurableObject<Env> {
 
   private resolve(target: string): Resolved | null {
     const config = lookup(TARGETS, target);
+    if (config?.auth === "muse-gadget") {
+      const gadget = parseGadget(this.env[config.secret]);
+      return gadget ? { gadget, timeoutMs: config.timeoutMs } : null;
+    }
     const endpoint = config ? parseTarget(this.env[config.secret], config.auth) : null;
     return config && endpoint ? { target, config, endpoint } : null;
   }
@@ -287,7 +295,7 @@ export class Relay extends DurableObject<Env> {
       return "retry";
     }
     const resolved = this.resolve(target);
-    if (!resolved) {
+    if (!resolved || "gadget" in resolved) {
       this.noteTarget(target, "config_error", "target_not_configured", now);
       log({ outcome: "unavailable", reason: "target_not_configured" });
       return "retry";
@@ -355,6 +363,12 @@ export class Relay extends DurableObject<Env> {
       });
       return { error: "unavailable" };
     }
+    // Two registrations with the same identity can displace one another.
+    // Keep the device token rotation and chat send exclusive to this fire.
+    if ("gadget" in resolved && this.museSending) {
+      log({ outcome: "unavailable", reason: "muse_busy" });
+      return { error: "unavailable" };
+    }
     const counts = this.fireCounts(source, now);
     if (counts.hour >= config.limit.perHour || counts.day >= config.limit.perDay) {
       this.sql.exec(
@@ -379,9 +393,24 @@ export class Relay extends DurableObject<Env> {
     this.markSending(source, webhookId, target, now);
     // The Relay builds the body; the caller supplies no bytes. A Project routine
     // refuses a body with `text` (docs/design.md), so it gets `{}`.
-    const body =
-      resolved.config.auth === "claude-routine" ? "{}" : JSON.stringify({ source, handoffId });
-    const outcome = await post(resolved, webhookId, body);
+    let outcome: Outcome;
+    if ("gadget" in resolved) {
+      this.museSending = true;
+      try {
+        outcome = await sendGadget(
+          resolved.gadget,
+          this.ctx.storage,
+          handoffId,
+          resolved.timeoutMs,
+        );
+      } finally {
+        this.museSending = false;
+      }
+    } else {
+      const body =
+        resolved.config.auth === "claude-routine" ? "{}" : JSON.stringify({ source, handoffId });
+      outcome = await post(resolved, webhookId, body);
+    }
     try {
       this.record(source, webhookId, target, outcome, Date.now());
     } catch {
@@ -464,12 +493,12 @@ export class Relay extends DurableObject<Env> {
         setAt: row ? iso(row.set_at) : null,
         setAgeSeconds: row ? Math.round((now - row.set_at) / 1000) : null,
         targets: route.targets.map((name) => {
-          const endpoint = this.resolve(name)?.endpoint ?? null;
+          const resolved = this.resolve(name);
           const status = statuses.get(name);
           return {
             name,
-            configured: endpoint !== null,
-            host: endpoint?.url.host ?? null,
+            configured: resolved !== null,
+            host: resolved && ("gadget" in resolved ? API_HOST : resolved.endpoint.url.host),
             lastStatus: status?.status ?? null,
             lastReason: status?.reason ?? null,
             lastAt: status ? iso(status.at) : null,

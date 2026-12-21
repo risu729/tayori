@@ -165,6 +165,21 @@ describe("MCP fire", () => {
       });
       expect(badId.isError).toBe(true);
       expect(text(badId)).toContain("invalid_arguments");
+      const override = await client.callTool({
+        name: "fire",
+        arguments: {
+          source: "to-muse",
+          handoffId: "desk-20261221-009",
+          sessionId: "other",
+          message: "ignored",
+          url: "https://other.invalid",
+        },
+      });
+      expect(override.isError).toBe(true);
+      expect(text(override)).toContain("invalid_arguments");
+      expect(calls.some((c) => c.url.includes("muse.ai") || c.url.includes("other.invalid"))).toBe(
+        false,
+      );
       expect(calls.filter((c) => c.url.startsWith("https://api.anthropic.com/"))).toHaveLength(1);
     } finally {
       await client.close();

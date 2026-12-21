@@ -94,7 +94,7 @@ export function createRelayMcpServer(
     "fire",
     {
       description:
-        "Wake the receiver of an `mcp` source (to-claude or to-grok) for one techo handoff id that is already written. Each id is sent at most once. Do not retry on `unknown` or `already_forwarded`; `rate_limited` and `unavailable` mean the receiver's scheduled check picks the handoff up instead.",
+        "Wake the receiver of an `mcp` source (to-claude, to-grok or to-muse) for one urgent techo handoff id that is already written. Each id is sent at most once. Do not retry on `unknown` or `already_forwarded`; `rate_limited` and `unavailable` mean the receiver's scheduled check picks the handoff up instead.",
       inputSchema: bridge(fireInput),
       annotations: {
         readOnlyHint: false,

@@ -60,6 +60,7 @@ describe("routing", () => {
       "https://tayori.takuk.me:8443/in/fumi",
       "https://tayori.takuk.me/in/unknown",
       "https://tayori.takuk.me/in/to-claude",
+      "https://tayori.takuk.me/in/to-muse",
       "https://tayori.example.workers.dev/in/fumi",
       "http://tayori.takuk.me/in/fumi",
       "https://tayori-mcp.takuk.me/mcp",
@@ -285,7 +286,12 @@ describe("set_active", () => {
   it("reports routes without URL paths or keys", async () => {
     await activate("grok-a-inbox");
     const routes = await relay().getRoutes();
-    expect(routes.map((route) => route.source)).toEqual(["fumi", "to-claude", "to-grok"]);
+    expect(routes.map((route) => route.source)).toEqual([
+      "fumi",
+      "to-claude",
+      "to-grok",
+      "to-muse",
+    ]);
     expect(routes[0]).toMatchObject({ source: "fumi", mode: "one", active: "grok-a-inbox" });
     expect(routes[0]!.targets.map((t) => [t.name, t.configured, t.host])).toEqual([
       ["grok-a-inbox", true, "grok-a.example.invalid"],
@@ -294,6 +300,13 @@ describe("set_active", () => {
     expect(routes[1]).toMatchObject({ active: "claude", setAt: null });
     expect(routes[1]!.targets[0]).toMatchObject({ configured: true, host: "api.anthropic.com" });
     expect(routes[1]!.fire).toMatchObject(claudeLimit);
+    expect(routes[3]).toMatchObject({
+      active: "muse",
+      setAt: null,
+      fire: { perHour: 6, perDay: 30 },
+      targets: [{ name: "muse", host: "api.muse.ai", configured: true }],
+    });
+    expect(JSON.stringify(routes[3])).not.toContain("mgst_");
     expect(routes[0]!.fire).toBeUndefined();
     const text = JSON.stringify(routes);
     expect(text).not.toContain("synthetic-key");
