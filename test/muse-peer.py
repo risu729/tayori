@@ -60,10 +60,21 @@ start = (
     ServiceFrame.response(1, ApplicationResponse(200, body=registered[:2])),
     ServiceFrame.body_chunk(1, BodyChunk(registered[2:])),
 )
+session_id = "6f1c2d4e-0b7a-4c3e-9f5d-2a8b1e0c7d93"
+receipt = {"message_id": "synthetic", "session_id": session_id, "is_thread": True}
 accepted = (
     ServiceFrame.response(2, ApplicationResponse(200, body=b'{"result":')),
-    ServiceFrame.body_chunk(2, BodyChunk(b'{"message_id":"synthetic"}}', True)),
+    ServiceFrame.body_chunk(2, BodyChunk(json.dumps(receipt).encode() + b"}", True)),
 )
+
+
+def reply(data):
+    return packets(*start, ServiceFrame.response(
+        2, ApplicationResponse(200, body=json.dumps(data).encode(), end_body=True)
+    ))[-1]
+
+
+unpaired = encode_message({"event": "link.unpaired"})
 fixture = {
     "registrationId": registration_id,
     "clientPublic": [b64(synthetic_key(n).public_key_bytes) for n in (1, 4)],
@@ -71,8 +82,16 @@ fixture = {
     "finish": b64(finish),
     "registered": packets(*start),
     "accepted": packets(*start, *accepted)[2:],
-    "missingId": packets(*start, ServiceFrame.response(
-        2, ApplicationResponse(200, body=b'{}', end_body=True)
+    "missingId": reply({**receipt, "message_id": ""}),
+    "wrongChat": reply({**receipt, "session_id": "different"}),
+    "mainChat": reply({**receipt, "is_thread": False}),
+    "noThread": reply({"message_id": "synthetic"}),
+    "unpaired": packets(ServiceFrame.response(
+        1, ApplicationResponse(200, body=unpaired, end_body=True)
+    ))[0],
+    "removed": packets(*start, ServiceFrame.body_chunk(1, BodyChunk(unpaired, True)))[-1],
+    "unavailable": packets(*start, ServiceFrame.response(
+        2, ApplicationResponse(503, end_body=True)
     ))[-1],
     "rejected": packets(*start, ServiceFrame.response(
         2, ApplicationResponse(429, end_body=True)

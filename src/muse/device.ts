@@ -31,11 +31,24 @@ export function parseGadget(secret: unknown): Gadget | null {
 export class MuseError extends Error {
   readonly reason: string;
   readonly status: number | null;
-  constructor(reason: string, status: number | null = null) {
+  readonly retryMs: number | null;
+  constructor(reason: string, status: number | null = null, retryMs: number | null = null) {
     super(reason);
     this.reason = reason;
     this.status = status;
+    this.retryMs = retryMs;
   }
+}
+
+function retryDelay(headers: Headers) {
+  const value = headers.get("Retry-After")?.trim();
+  if (!value) return null;
+  if (/^\d+$/.test(value)) return Number(value) * 1000;
+  const retry = Date.parse(value);
+  const server = Date.parse(headers.get("Date") ?? "");
+  return Number.isFinite(retry)
+    ? Math.max(0, retry - (Number.isFinite(server) ? server : Date.now()))
+    : null;
 }
 
 async function readJson(res: Response): Promise<unknown> {
@@ -73,8 +86,13 @@ async function api(
     await res.body?.cancel();
     if (!res.ok)
       throw new MuseError(
-        path === "/device_token/refresh" ? "muse_refresh" : "muse_vm",
+        path === "/device_token/refresh"
+          ? "muse_refresh"
+          : path === "/vm/wake"
+            ? "muse_wake"
+            : "muse_vm",
         res.status,
+        retryDelay(res.headers),
       );
     return null;
   }
@@ -87,6 +105,19 @@ interface Stored {
   generation: string;
   retryAt: number;
   sealed?: Bytes;
+  unpaired?: boolean;
+  wakeAt?: number;
+  wakeBackoff?: number;
+}
+
+// The single sender holds the pairing for the entire exchange. Forget its
+// rotated tokens and leave a tombstone so a restart cannot reuse the secret.
+export async function forgetPairing(storage: DurableObjectStorage) {
+  const current = storage.kv.get<Stored>(CACHE);
+  if (current) {
+    storage.kv.put(CACHE, { generation: current.generation, retryAt: 0, unpaired: true });
+    await storage.sync();
+  }
 }
 
 // The Worker secret bootstraps the first rotation. Keep its successors only as
@@ -132,12 +163,13 @@ async function access(
 ) {
   const box = await vault(device);
   const saved = storage.kv.get<Stored>(CACHE);
-  const current =
+  const current: Stored =
     saved?.generation === box.generation ? saved : { generation: box.generation, retryAt: 0 };
+  if (current.unpaired) throw new MuseError("muse_pair_again");
+  if (current.retryAt > Date.now()) throw new MuseError("muse_refresh_backoff");
   const previous = current.sealed ? await box.open(current.sealed) : null;
   if (!force && previous && Date.now() - previous.savedAt < TOKEN_AGE)
     return { token: previous.access_token, cached: true };
-  if (current.retryAt > Date.now()) throw new MuseError("muse_refresh_backoff");
 
   // Journal before the request. A lost response can leave us one rotation behind.
   storage.kv.put(CACHE, { ...current, retryAt: Date.now() + RETRY_AFTER });
@@ -152,7 +184,7 @@ async function access(
   const data = v.parse(v.union([v.object({ payload: pair }), pair]), result);
   const next = "payload" in data ? data.payload : data;
   const sealed = await box.seal({ ...next, savedAt: Date.now() });
-  storage.kv.put(CACHE, { generation: box.generation, retryAt: 0, sealed });
+  storage.kv.put(CACHE, { ...current, retryAt: 0, sealed });
   await storage.sync();
   return { token: next.access_token, cached: false };
 }
@@ -196,6 +228,64 @@ async function upgrade(device: Gadget, vmToken: string, signal: AbortSignal) {
   throw new MuseError("muse_upgrade", res.status);
 }
 
+function resuming(error: unknown) {
+  return (
+    error instanceof MuseError &&
+    error.reason === "muse_upgrade" &&
+    [502, 503, 504].includes(error.status ?? 0)
+  );
+}
+
+// Follow the SDK's minimum wake interval and server holds across calls and
+// restarts. The normal fire quota returns its slot for a pre-send failure.
+async function wake(
+  device: Gadget,
+  storage: DurableObjectStorage,
+  token: string,
+  signal: AbortSignal,
+) {
+  const current = storage.kv.get<Stored>(CACHE);
+  const floor = 30_000;
+  if (!current || (current.wakeAt ?? 0) > Date.now()) throw new MuseError("muse_wake_backoff");
+  const hold = async (ms: number, backoff = 0) => {
+    storage.kv.put(CACHE, { ...current, wakeAt: Date.now() + ms, wakeBackoff: backoff });
+    await storage.sync();
+  };
+  await hold(floor, current.wakeBackoff);
+  try {
+    await api("/vm/wake", token, signal, { vm_id: device.vmId });
+    await hold(floor);
+  } catch (error) {
+    if (error instanceof MuseError) {
+      if ([401, 403, 404].includes(error.status ?? 0)) await hold(600_000);
+      if (error.status === 429 || (error.status === 503 && error.retryMs !== null)) {
+        const wait = Math.min(
+          3_600_000,
+          Math.max(floor, error.retryMs ?? 2 * (current.wakeBackoff || floor)),
+        );
+        await hold(wait, wait);
+      }
+    }
+    throw error;
+  }
+}
+
+async function reconnect(
+  device: Gadget,
+  token: string,
+  signal: AbortSignal,
+  delay = 1000,
+): Promise<WebSocket> {
+  await scheduler.wait(delay, { signal });
+  const lease = await lookupVm(device, token, signal);
+  try {
+    return await upgrade(device, lease, signal);
+  } catch (error) {
+    if (delay >= 4000 || !resuming(error)) throw error;
+    return reconnect(device, token, signal, delay * 2);
+  }
+}
+
 /** One sender per pairing. Never repeat a chat send, even if a response is lost. */
 export async function connect(device: Gadget, storage: DurableObjectStorage, signal: AbortSignal) {
   const credentials = await access(device, storage, signal);
@@ -211,8 +301,8 @@ export async function connect(device: Gadget, storage: DurableObjectStorage, sig
   try {
     return await upgrade(device, vmToken, signal);
   } catch (error) {
-    if (!(error instanceof MuseError) || ![502, 503, 504].includes(error.status ?? 0)) throw error;
-    await api("/vm/wake", token, signal, { vm_id: device.vmId });
-    return upgrade(device, await lookupVm(device, token, signal), signal);
+    if (!resuming(error)) throw error;
+    await wake(device, storage, token, signal);
+    return reconnect(device, token, signal);
   }
 }

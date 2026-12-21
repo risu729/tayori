@@ -206,7 +206,7 @@ matching `^[a-z0-9][a-z0-9-]{0,31}-[0-9]{8}-[0-9]{3,4}$`, such as
      its handoffs from techo.
    - `muse-gadget` sends a fixed text wake carrying the handoff ID through
      [the Muse Gadget protocol](muse.md#delivery). Only a chat receipt with
-     a message ID counts as forwarded.
+     a message ID confirming the dedicated side chat counts as forwarded.
    - The timeout is the target's `timeoutMs` (10 s for `claude`, 20 s for
      `muse`), else 3 s.
 5. **Answer.** `forwarded`, or `unknown` for a timeout or a failed call into the

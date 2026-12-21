@@ -1,7 +1,7 @@
 // Adapted from Meta's Muse Gadget SDK, linux/src/musegadget/link_client.py.
 // Copyright (c) Meta Platforms, Inc. and affiliates. Apache-2.0 (see NOTICE.md).
 // Connect for one registered, outbound-only text message, then close.
-import { connect, MuseError, type Gadget } from "./device.ts";
+import { connect, forgetPairing, MuseError, type Gadget } from "./device.ts";
 import { chat, CONTROL, registration, response } from "./frames.ts";
 import { handshake, join, type Bytes, type Connection } from "./noise.ts";
 import type { Outcome } from "../relay.ts";
@@ -70,12 +70,16 @@ function acknowledged(body: Bytes, sessionId: string) {
   if (ack["error"] || ack["ok"] === false) return false;
   const result = "result" in ack ? ack["result"] : ack;
   if (!result || typeof result !== "object") return false;
-  const { message_id, reply_to_message_id, session_id, error, ok } = result as Record<
+  const { message_id, reply_to_message_id, session_id, is_thread, error, ok } = result as Record<
     string,
     unknown
   >;
-  if (error || ok === false || (session_id != null && session_id !== sessionId)) return false;
-  return [message_id, reply_to_message_id].some((id) => typeof id === "string" && id.length > 0);
+  // Match the SDK's dedicated side chat check (MuseTurn with owns_chat).
+  if (error || ok === false || session_id !== sessionId || is_thread !== true) return false;
+  const ids = [message_id, reply_to_message_id].filter(
+    (id) => typeof id === "string" && id.length > 0,
+  );
+  return ids.length > 0 && ids.every((id) => typeof id === "string" && id.length <= 512);
 }
 
 /** A control message may straddle frames, or share one with other events. */
@@ -94,7 +98,7 @@ class Control {
         throw new MuseError("muse_control", packet.status);
       this.opened = true;
     }
-    if (!this.opened || packet.end) throw new MuseError("muse_control_closed");
+    if (!this.opened) throw new MuseError("muse_control_closed");
     this.pending = join(this.pending, packet.body);
     while (this.pending.length >= 4) {
       const length = new DataView(this.pending.buffer, this.pending.byteOffset).getUint32(0, true);
@@ -110,6 +114,8 @@ class Control {
         this.registered = true;
       }
     }
+    // An unpair event can arrive in the final chunk of the control stream.
+    if (packet.end) throw new MuseError("muse_control_closed");
   }
 }
 
@@ -150,6 +156,7 @@ export async function sendGadget(
       if (packet.status !== null) {
         if (status !== null) throw new MuseError("muse_duplicate_status");
         status = packet.status;
+        if (status >= 500 || status === 408) throw new MuseError("muse_chat_uncertain", status);
         if (status < 200 || status >= 300)
           return { state: "cleared", status, reason: "muse_chat_rejected" };
       }
@@ -163,6 +170,13 @@ export async function sendGadget(
     }
     throw new MuseError("muse_frame_limit");
   } catch (error) {
+    if (
+      error instanceof MuseError &&
+      (error.reason === "muse_unpaired" ||
+        (error.reason === "muse_refresh" && error.status === 401))
+    ) {
+      await forgetPairing(storage);
+    }
     const reason = signal.aborted
       ? "timeout"
       : error instanceof MuseError

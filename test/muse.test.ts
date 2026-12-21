@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { relayStub } from "../src/relay.ts";
 import { parseGadget } from "../src/muse/device.ts";
 import { response } from "../src/muse/frames.ts";
+import { handshake } from "../src/muse/noise.ts";
+import { sendGadget } from "../src/muse/session.ts";
 import fixture from "./muse-peer.json" with { type: "json" };
 
 const relay = () => relayStub(env);
@@ -49,7 +51,19 @@ function deterministicKeys() {
   });
 }
 
-type Mode = "accept" | "reject" | "disconnect" | "no-ack" | "bad-tag" | "refuse";
+type Mode =
+  | "accept"
+  | "reject"
+  | "disconnect"
+  | "no-ack"
+  | "bad-tag"
+  | "refuse"
+  | "unpaired"
+  | "removed"
+  | "wrongChat"
+  | "mainChat"
+  | "noThread"
+  | "unavailable";
 function mockMuse(mode: Mode = "accept") {
   deterministicKeys();
   const calls: { url: string; redirect: string; auth: string | null; body: unknown }[] = [];
@@ -93,6 +107,7 @@ function mockMuse(mode: Mode = "accept") {
       if (index === 1) server.send(decode(fixture.hello));
       if (index === 4) {
         if (mode === "refuse") server.send(decode(fixture.refused));
+        else if (mode === "unpaired") server.send(decode(fixture.unpaired));
         else for (const frame of fixture.registered) server.send(decode(frame));
       }
       if (index === 5) {
@@ -100,6 +115,14 @@ function mockMuse(mode: Mode = "accept") {
         else if (mode === "no-ack") server.send(decode(fixture.missingId));
         else if (mode === "reject") server.send(decode(fixture.rejected));
         else if (mode === "bad-tag") server.send(new Uint8Array(24));
+        else if (
+          mode === "removed" ||
+          mode === "wrongChat" ||
+          mode === "mainChat" ||
+          mode === "noThread" ||
+          mode === "unavailable"
+        )
+          server.send(decode(fixture[mode]));
         else for (const frame of fixture.accepted) server.send(decode(frame));
       }
     });
@@ -109,6 +132,24 @@ function mockMuse(mode: Mode = "accept") {
 }
 
 describe("Muse Gadget", () => {
+  it("exports a fresh X25519 public key in the Workers runtime", async () => {
+    const sent: Uint8Array[] = [];
+    const start = () =>
+      handshake({
+        async send(packet) {
+          sent.push(packet);
+        },
+        async read() {
+          throw new Error("synthetic disconnect");
+        },
+      });
+    await expect(start()).rejects.toThrow("synthetic disconnect");
+    await expect(start()).rejects.toThrow("synthetic disconnect");
+    expect(sent[0]).toHaveLength(32);
+    expect(sent[1]).toHaveLength(32);
+    expect(sent[1]).not.toEqual(sent[0]);
+  });
+
   it("requires device credentials and a fixed side chat, never a supplied endpoint", () => {
     expect(device).not.toBeNull();
     for (const value of [
@@ -171,16 +212,21 @@ describe("Muse Gadget", () => {
       expect(audit).not.toContain(value);
   });
 
-  it.each(["no-ack", "disconnect", "bad-tag"] as const)(
-    "preserves unknown after sending (%s)",
-    async (mode) => {
-      const { sent } = mockMuse(mode);
-      expect(await fire()).toEqual({ error: "unknown" });
-      expect(await fire()).toEqual({ error: "unknown" });
-      expect(sent).toHaveLength(5);
-      expect((await route()).fire!.leftHour).toBe(5);
-    },
-  );
+  it.each([
+    "no-ack",
+    "disconnect",
+    "bad-tag",
+    "wrongChat",
+    "mainChat",
+    "noThread",
+    "unavailable",
+  ] as const)("preserves unknown after sending (%s)", async (mode) => {
+    const { sent } = mockMuse(mode);
+    expect(await fire()).toEqual({ error: "unknown" });
+    expect(await fire()).toEqual({ error: "unknown" });
+    expect(sent).toHaveLength(5);
+    expect((await route()).fire!.leftHour).toBe(5);
+  });
 
   it.each(["refuse", "reject"] as const)(
     "returns the slot on an explicit rejection (%s)",
@@ -245,10 +291,37 @@ describe("Muse Gadget", () => {
     expect(sent).toHaveLength(5);
   });
 
-  it("wakes only the pinned VM before sending and reloads its lease", async () => {
+  it("rotates after three hours without replaying the bootstrap token", async () => {
+    const { calls } = mockMuse();
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    expect(await fire()).toEqual({ status: "forwarded" });
+    clock.mockReturnValue(now + 3 * 3600_000);
+    expect(await fire("002")).toEqual({ status: "forwarded" });
+    expect(calls[3]?.auth).toBe("Bearer hatch_refresh:next-1");
+  });
+
+  it("uses a fresh pairing after revocation and ignores any previous tokens", async () => {
+    const { calls, spy } = mockMuse();
+    spy.mockImplementationOnce(async () => new Response(null, { status: 401 }));
+    expect(await fire()).toEqual({ error: "unavailable" });
+    const replacement = { ...device, nodeId: "gadget-000123", refreshToken: "synthetic-other" };
+    const outcome = await runInDurableObject(relay(), async (_, state) =>
+      sendGadget(replacement, state.storage, "desk-20261221-010", 5000),
+    );
+    expect(outcome.state).toBe("forwarded");
+    expect(calls[0]?.auth).toBe("Bearer hatch_refresh:synthetic-other");
+    expect(calls[0]?.body).toMatchObject({ device_id: replacement.nodeId });
+  });
+
+  it("wakes the pinned VM once and waits for it to become reachable", async () => {
     const { calls, sent, spy } = mockMuse();
     const base = spy.getMockImplementation()!;
+    const wait = vi.spyOn(scheduler, "wait").mockResolvedValue(undefined);
     spy
+      .mockImplementationOnce(base)
+      .mockImplementationOnce(base)
+      .mockImplementationOnce(async () => new Response(null, { status: 503 }))
       .mockImplementationOnce(base)
       .mockImplementationOnce(base)
       .mockImplementationOnce(async () => new Response(null, { status: 503 }));
@@ -259,8 +332,56 @@ describe("Muse Gadget", () => {
       body: { vm_id: device.vmId },
     });
     expect(calls[3]?.url).toBe("https://api.muse.ai/fetch_vms");
+    expect(calls[4]?.url).toBe("https://api.muse.ai/fetch_vms");
+    expect(wait.mock.calls.map(([delay]) => delay)).toEqual([1000, 2000]);
     expect(sent).toHaveLength(5);
   });
+
+  it.each([429, 503, 403])("holds further VM wakes across fires after HTTP %d", async (status) => {
+    const { spy, sent } = mockMuse();
+    const base = spy.getMockImplementation()!;
+    const offline = async () => new Response(null, { status: 503 });
+    spy
+      .mockImplementationOnce(base)
+      .mockImplementationOnce(base)
+      .mockImplementationOnce(offline)
+      .mockImplementationOnce(
+        async () => new Response(null, { status, headers: { "Retry-After": "180" } }),
+      )
+      .mockImplementationOnce(base)
+      .mockImplementationOnce(offline);
+    const now = Date.now();
+    expect(await fire()).toEqual({ error: "unavailable" });
+    const wakeAt = await runInDurableObject(
+      relay(),
+      async (_, state) => state.storage.kv.get<{ wakeAt: number }>("muse:tokens")!.wakeAt,
+    );
+    expect(wakeAt).toBeGreaterThanOrEqual(now + (status === 403 ? 600_000 : 180_000));
+    expect(await fire("002")).toEqual({ error: "unavailable" });
+    expect((await route()).targets[0]?.lastReason).toBe("muse_wake_backoff");
+    expect(spy).toHaveBeenCalledTimes(6);
+    expect(sent).toHaveLength(0);
+  });
+
+  it.each(["unpaired", "removed", "revoked"] as const)(
+    "stops using a revoked pairing (%s)",
+    async (mode) => {
+      const { spy, sent } = mockMuse(mode === "revoked" ? "accept" : mode);
+      if (mode === "revoked")
+        spy.mockImplementationOnce(async () => new Response(null, { status: 401 }));
+      expect(await fire()).toEqual({ error: mode === "removed" ? "unknown" : "unavailable" });
+      expect(sent).toHaveLength(mode === "revoked" ? 0 : mode === "removed" ? 5 : 4);
+      const previous = spy.mock.calls.length;
+      expect(await fire("002")).toEqual({ error: "unavailable" });
+      expect((await route()).targets[0]?.lastReason).toBe("muse_pair_again");
+      expect(spy).toHaveBeenCalledTimes(previous);
+      const saved = await runInDurableObject(relay(), async (_, state) =>
+        state.storage.kv.get("muse:tokens"),
+      );
+      expect(saved).toMatchObject({ unpaired: true });
+      expect(saved).not.toHaveProperty("sealed");
+    },
+  );
 
   it("backs off on refresh failure without exposing response details or spending quota", async () => {
     const { spy } = mockMuse();

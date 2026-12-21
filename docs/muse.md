@@ -62,19 +62,24 @@ Muse wake gets `unavailable` without spending a slot. Other routes continue.
   and save the new pair before using it. The Relay stores a single AES-GCM
   ciphertext with a fresh nonce in its SQLite-backed key-value store. The key
   comes from the bootstrap refresh token using HKDF, scoped to the gadget.
-  A new pairing ignores the old ciphertext. Losing this state after rotation
-  may require pairing again.
+  A new pairing ignores the old ciphertext. A refresh 401 or an explicit
+  unpair event drops it and blocks further use of that pairing, including
+  after a restart. If the state is lost after rotation, pair again.
 - Get a short-lived bearer only for the pinned VM. Never follow an API
   redirect or dial an address from the lease. Use TLS to the SDK gateway
   `hatch.metaaivm.com` and the SDK's Noise XX protocol. A gateway 502, 503 or
-  504 permits one wake and a fresh lease before the chat request.
+  504 permits one wake. Wait one, two and four seconds between connection
+  attempts with fresh leases, only before sending. Space VM wakes at least
+  30 seconds apart. Persist the SDK's longer holds for throttled or refused
+  requests, including `Retry-After` up to an hour.
 - Register with an empty command set. There is no device command executor,
   file access, subscription or reply forwarding. Send one fixed instruction
   with the validated ID to the dedicated text chat. The receiver checks the
   pending queue for that ID and applies its existing rules. An ID grants no
   approval. A Portal client can still guess IDs and consume the wake budget.
-- Require a 2xx chat response with a message ID. A failure before sending or
-  a rejection releases the slot. A lost or ambiguous receipt after sending
+- Require a 2xx chat response with a message ID, the exact session ID and
+  `is_thread: true`. A failure before sending or an explicit rejection
+  releases the slot. A lost or ambiguous receipt after sending (including a 5xx)
   is `unknown` and keeps the slot and deduplication record. Never retry the
   handoff. A scheduled check can still pick it up.
 
