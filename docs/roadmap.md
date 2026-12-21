@@ -52,3 +52,8 @@ linked evidence.
 - [ ] Grok's scheduled run adds `set_active("to-grok", …)`; techo rules say when
       to fire (urgent handoffs only) and that a sender never retries `unknown`.
 - [ ] End-to-end check in both directions with a test handoff.
+- [x] Add the fixed `to-muse` MCP route with a
+      [Muse Gadget sender](../src/muse/session.ts) and
+      [SDK interoperability tests](../test/muse.test.ts).
+- [ ] Pair a dedicated gadget, set `TARGET_MUSE` and verify a real urgent
+      handoff in the [side chat and receiver queue](muse.md#verification).

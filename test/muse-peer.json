@@ -1,0 +1,20 @@
+{
+  "registrationId": "00000000-0000-4000-8000-000000000001",
+  "clientPublic": [
+    "pOCSkrZRwni5dyxWn1+puxPZBrRqtoyd+dwrRAn4ogk=",
+    "rAGyIJ6GNU+4UyN7XeD0+rE8f8v0M6YcAZNpYX/s8Qs="
+  ],
+  "hello": "zo060cy2M+x7cMF4FKXHbs0CloUFDTRHRboFhw5YfVn9d25ayDJ46qgoKQbZyMjyaOrAGp7yd2RuUajir9sTcJRNjTd98Z3/eXAARAyv7UW6qjfjImSmds0aE3udDcDM",
+  "finish": "mLCJSKTAY4gG2F3uLZr/DM3uWU4hDUdNrj39oq5KcfjNSrfkDYsyduoUW8v9EbEIkPyFt85KW+y7Cpn8IE/JqQ==",
+  "registered": [
+    "xtkUAvTmnhSxgW8pvRZE2gwAeUHX9T4StepMlHBkBGjSd2U=",
+    "1v9fDnZF+g2pU4MAfpB24/ZDb5TAr3hSJrTn2HcftEHpyeuyjn3BiIW5xxsKKA5+G2VGOCbeVud2m5blF7Z6mNoAiszu6EmFJp0yYu0cbm496D1x9Sg4"
+  ],
+  "accepted": [
+    "u9a8XhS3Wh7SC5wJIV+JVXpRny/DHJ7QygpKVeVA5gZ6Wy+4xWnJC+2p4A==",
+    "RPpaY0qqn3XPPku14UbHe1q17ZeEUUixflPMlePILXDdHKKXivsHv9uQi8t9rETzCh7BH//Pdei1JI0="
+  ],
+  "missingId": "u9a8XhStWgDSC5wPIV+JVXJRwH2nDtUaTMVenTBzr+yb6CCATw==",
+  "rejected": "u9a8XhSpWgTSC5wDITqLb3F54sQwKgJC2RGYJK4yrnBM",
+  "refused": "xtkUAvTgnhaxgW8rvU1G4A8LJoIj3Do1Rp4+2bOiBwpw"
+}

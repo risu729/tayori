@@ -1,4 +1,4 @@
-import type { TargetConfig } from "./config.ts";
+import type { HttpTargetConfig } from "./config.ts";
 
 /** A target secret: `{"url":"https://…","key":"…"}`, set by the owner. */
 export interface TargetEndpoint {
@@ -12,7 +12,7 @@ const CLAUDE_ROUTINE_PATH = /^\/v1\/claude_code\/routines\/trig_[A-Za-z0-9]{1,12
 
 export function parseTarget(
   secret: unknown,
-  auth: TargetConfig["auth"] = "bearer",
+  auth: HttpTargetConfig["auth"] = "bearer",
 ): TargetEndpoint | null {
   if (typeof secret !== "string" || secret.length > 4096) return null;
   try {

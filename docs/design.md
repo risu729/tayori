@@ -5,11 +5,9 @@ delivery, or an agent fires an `mcp` source through MCP; the relay verifies it,
 deduplicates it and forwards it to the target that is active for that source's
 route. The name comes from _tayori_ (便り, a letter or news).
 
-Status: the request path, the Relay Durable Object and the MCP tools are
-implemented with synthetic tests (`fire` added 2026-11-28) and deployed on
-`tayori.takuk.me` behind Access (2026-11-23). The Portal registration and the
-targets are not done yet; see
-[the roadmap](roadmap.md).
+The Relay Durable Object and the MCP tools run on `tayori.takuk.me`.
+Cloudflare Access protects the MCP endpoint. See [the roadmap](roadmap.md)
+for which receivers have been verified in production.
 
 ## Decisions
 
@@ -48,6 +46,9 @@ targets are not done yet; see
   [ADR 0010](https://github.com/risu729/fumi/blob/main/docs/adr/0010-sms-from-the-owners-phone.md)).
   The receiver reads it with fumi's `read_sms` (scope `sms:read`), not
   `read_email`.
+- Add Muse Gadget delivery to Tayori now. The adapter can move out later if
+  needed (owner, 2026-12-21 14:37 UTC). Keep the urgent handoff contract.
+  [Muse setup and delivery](muse.md) describes the SDK and device state.
 
 ## Words used here
 
@@ -55,7 +56,8 @@ targets are not done yet; see
   example `fumi`; an `mcp` source is fired through the MCP tool `fire`, for
   example `to-claude`. Each source has exactly one route, named after the
   source.
-- **Target**: a URL the relay forwards to, for example `grok-b-inbox`.
+- **Target**: the receiver of a delivery, such as `grok-b-inbox` or a paired
+  gadget.
 - **Route**: which targets a source's deliveries go to, and how. The first build
   has only `one`: a single active target.
 - **Active target**: for a `one` route, the target used right now.
@@ -69,19 +71,22 @@ Deployed configuration, changed only through a reviewed PR:
   "sources": {
     "fumi": { "kind": "webhook", "secret": "SOURCE_FUMI_SECRET", "bodyCheck": "fumi-notification" },
     "to-claude": { "kind": "mcp", "payload": "handoff-id", "limit": { "perHour": 12, "perDay": 50 } },
-    "to-grok": { "kind": "mcp", "payload": "handoff-id", "limit": { "perHour": 6, "perDay": 30 } }
+    "to-grok": { "kind": "mcp", "payload": "handoff-id", "limit": { "perHour": 6, "perDay": 30 } },
+    "to-muse": { "kind": "mcp", "payload": "handoff-id", "limit": { "perHour": 6, "perDay": 30 } }
   },
   "targets": {
     "grok-a-inbox": { "auth": "bearer", "secret": "TARGET_GROK_A_INBOX" },
     "grok-b-inbox": { "auth": "bearer", "secret": "TARGET_GROK_B_INBOX" },
     "grok-a-desk": { "auth": "bearer", "secret": "TARGET_GROK_A_DESK" },
     "grok-b-desk": { "auth": "bearer", "secret": "TARGET_GROK_B_DESK" },
-    "claude": { "auth": "claude-routine", "secret": "TARGET_CLAUDE", "timeoutMs": 10000 }
+    "claude": { "auth": "claude-routine", "secret": "TARGET_CLAUDE", "timeoutMs": 10000 },
+    "muse": { "auth": "muse-gadget", "secret": "TARGET_MUSE", "timeoutMs": 20000 }
   },
   "routes": {
     "fumi": { "mode": "one", "targets": ["grok-a-inbox", "grok-b-inbox"] },
     "to-claude": { "mode": "one", "targets": ["claude"] },
-    "to-grok": { "mode": "one", "targets": ["grok-a-desk", "grok-b-desk"] }
+    "to-grok": { "mode": "one", "targets": ["grok-a-desk", "grok-b-desk"] },
+    "to-muse": { "mode": "one", "targets": ["muse"] }
   }
 }
 ```
@@ -104,6 +109,9 @@ Deployed configuration, changed only through a reviewed PR:
   must use host `api.anthropic.com` with no port or query and that path.
 
 - `SOURCE_FUMI_SECRET` is the Standard Webhooks secret that fumi signs with.
+
+- `TARGET_MUSE` holds a [dedicated device pairing](muse.md) and a fixed side
+  chat. A missing or invalid pairing leaves just this target unconfigured.
 
 - `ACCESS_ISSUER`, `ACCESS_AUDIENCE` and `ALLOWED_PRINCIPALS` guard `/mcp`.
   `ALLOWED_PRINCIPALS` is a JSON array such as `["user:<sub>"]`.
@@ -196,10 +204,15 @@ matching `^[a-z0-9][a-z0-9-]{0,31}-[0-9]{8}-[0-9]{3,4}$`, such as
      [#112401](https://github.com/anthropics/claude-code/issues/112401)), while
      `{}` opened a new Project thread (2026-11-28 06:29 UTC). The receiver reads
      its handoffs from techo.
-   - The timeout is the target's `timeoutMs` (10 s for `claude`), else 3 s.
+   - `muse-gadget` sends a fixed text wake carrying the handoff ID through
+     [the Muse Gadget protocol](muse.md#delivery). Only a chat receipt with
+     a message ID counts as forwarded.
+   - The timeout is the target's `timeoutMs` (10 s for `claude`, 20 s for
+     `muse`), else 3 s.
 5. **Answer.** `forwarded`, or `unknown` for a timeout or a failed call into the
    Relay (it may have sent already), or `unavailable` for any cleared outcome.
-   Responses are classified as for `/in/`.
+   HTTP webhook responses are classified as for `/in/`. An ambiguous Muse
+   chat receipt after sending also counts as `unknown`.
 
 Each fire is logged with the principal, user agent, source, handoff id and
 outcome, never headers, URL paths, keys or message text.
@@ -208,7 +221,8 @@ What an injected Portal client can do with `fire`: wake one of the configured
 receivers up to its limit (about 0.73 % of Grok's weekly limit per `to-grok`
 wake, or about 22 % a day at the daily limit, so sustained misuse uses up the
 weekly limit that every Grok bot on the account shares in about four and a half
-days; up to 50 Claude Project sessions a day for `to-claude`), use up a limit so
+days, up to 50 Claude Project sessions a day for `to-claude` and up to 30
+Muse messages a day for `to-muse`), use up a limit so
 real wakes get `rate_limited`, or fire a predictable future handoff id first, so
 the real `fire` gets `already_forwarded` with an early `firstAt`. It cannot
 choose a URL, credential, body or unlisted route. In each case the wake is lost
