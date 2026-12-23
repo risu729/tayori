@@ -48,6 +48,35 @@ The integration relies on an unsupported service. Keep scheduled checks running.
    Securely retire the temporary pairing files after verification. A new
    pairing replaces this secret and starts a new chat.
 
+### Pairing from WSL
+
+The production gadget was paired this way on 2026-12-23 at 21:22 UTC, with
+Ubuntu 26.04 in WSL (kernel 6.18), BlueZ 5.85,
+[usbipd-win](https://github.com/dorssel/usbipd-win) 5.3.0 and a Pixel 9a. Native
+Windows advertising was tried first and the Muse app listed no device.
+
+- Share the internal Bluetooth adapter with `usbipd bind`, keep a WSL command
+  running, turn Bluetooth off in Windows, then run `usbipd attach --wsl`. The
+  attach failed with `Device busy` while Windows Bluetooth was on.
+- Install BlueZ and the adapter's firmware package in WSL. Set
+  `ExchangeMTU = 256` under `[GATT]` in `/etc/bluetooth/main.conf` and start
+  `bluetoothd` with `--noplugin=battery`, as the SDK installer does. Do not run
+  the installer itself: it also starts the command service.
+- Set `ControllerMode = le` and `Privacy = device` under `[General]` when the
+  phone is already paired with the PC, for example for Phone Link. With the
+  adapter's own address the phone connected and dropped at once. A static
+  address set outside BlueZ also failed: `bluetoothd` kept listening on the
+  public address
+  ([kernel lookup](https://github.com/gregkh/linux/blob/v6.18/net/bluetooth/l2cap_core.c#L7215)).
+- Afterwards detach the adapter, turn Windows Bluetooth on, run
+  `usbipd unbind` and stop the `usbipd` service. Its firewall rule accepts the
+  local subnet on every network profile.
+
+The gadget registers no commands. On 2026-12-23 it was missing from the Devices
+list on muse.ai, while the
+[SDK token page](https://gadgets.muse.ai/settings/sdk-tokens) counted it. Revoke
+the token there to disconnect it.
+
 ## Delivery
 
 The [adapter](../src/muse) ports the text path of the
