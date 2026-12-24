@@ -20,6 +20,7 @@ const route = async () => (await relay().getRoutes()).find((item) => item.source
 beforeEach(async () => {
   await runInDurableObject(relay(), async (_, state) => {
     state.storage.kv.delete("muse:tokens");
+    state.storage.kv.delete("muse:chat");
     for (const table of ["fires", "deliveries"])
       state.storage.sql.exec(`DELETE FROM ${table} WHERE source IN ('to-muse', 'fumi')`);
     state.storage.sql.exec("DELETE FROM target_status WHERE target='muse'");
@@ -57,6 +58,9 @@ type Mode =
   | "reject"
   | "busy"
   | "cut-busy"
+  | "read-only"
+  | "all-read-only"
+  | "read-only-then-cut"
   | "disconnect"
   | "no-ack"
   | "bad-tag"
@@ -72,6 +76,7 @@ function mockMuse(mode: Mode = "accept") {
   const calls: { url: string; redirect: string; auth: string | null; body: unknown }[] = [];
   const sent: Uint8Array[] = [];
   let refresh = 0;
+  let connections = 0;
   const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const request = new Request(input, init);
     calls.push({
@@ -101,6 +106,7 @@ function mockMuse(mode: Mode = "accept") {
       throw new Error("Unexpected outbound host or path");
     const { 0: client, 1: server } = new WebSocketPair();
     server.accept();
+    connections++;
     server.binaryType = "arraybuffer";
     let index = 0;
     server.addEventListener("message", ({ data }) => {
@@ -120,7 +126,11 @@ function mockMuse(mode: Mode = "accept") {
         else if (mode === "cut-busy") {
           server.send(decode(fixture.busy[0]!));
           server.close();
-        } else if (mode === "bad-tag") server.send(new Uint8Array(24));
+        } else if (mode === "all-read-only" || (mode.startsWith("read-only") && connections === 1))
+          server.send(decode(fixture.readOnly));
+        else if (mode === "read-only-then-cut") server.close();
+        else if (mode === "read-only") server.send(decode(fixture.acceptedNew));
+        else if (mode === "bad-tag") server.send(new Uint8Array(24));
         else if (
           mode === "removed" ||
           mode === "wrongChat" ||
@@ -297,6 +307,57 @@ describe("Muse Gadget", () => {
     });
     expect(left!.leftHour).toBe(6);
     expect(JSON.stringify(log.mock.calls)).not.toContain("private");
+  });
+
+  it("moves to a new side chat when Muse has made the old one read-only", async () => {
+    const { sent } = mockMuse("read-only");
+    const cryptoSpy = vi.spyOn(crypto.subtle, "encrypt");
+    const chats = () =>
+      cryptoSpy.mock.calls
+        .map((call) => new TextDecoder().decode(call[2]))
+        .flatMap((text) => /"session_id":"([^"]+)"/.exec(text)?.[1] ?? []);
+    expect(await fire()).toEqual({ status: "forwarded" });
+    expect(sent).toHaveLength(10);
+    // The mocked randomUUID gives the new chat this ID.
+    expect(chats()).toEqual([device.sessionId, fixture.registrationId]);
+    expect((await route()).fire!.leftHour).toBe(5);
+
+    // The next message goes straight to the new chat.
+    expect(await fire("002")).toEqual({ status: "forwarded" });
+    expect(sent).toHaveLength(15);
+    expect(chats().at(2)).toBe(fixture.registrationId);
+  });
+
+  it("keeps the new side chat when its first receipt is lost", async () => {
+    mockMuse("read-only-then-cut");
+    expect(await fire()).toEqual({ error: "unknown" });
+    await runInDurableObject(relay(), async (_, state) => {
+      expect(state.storage.kv.get("muse:chat")).toEqual({
+        replaces: device.sessionId,
+        sessionId: fixture.registrationId,
+      });
+    });
+  });
+
+  it("ignores a replacement chat that belongs to an earlier secret", async () => {
+    await runInDurableObject(relay(), async (_, state) => {
+      state.storage.kv.put("muse:chat", { replaces: "earlier", sessionId: fixture.registrationId });
+    });
+    mockMuse();
+    // The accepted receipt names the secret's own chat.
+    expect(await fire()).toEqual({ status: "forwarded" });
+  });
+
+  it("keeps the old side chat when Muse refuses the new one too", async () => {
+    const { sent } = mockMuse("all-read-only");
+    expect(await fire()).toEqual({ error: "unavailable" });
+    expect(sent).toHaveLength(10);
+    const { targets, fire: left } = await route();
+    expect(targets[0]!.lastReason).toBe("muse_chat_rejected:read_only_session");
+    expect(left!.leftHour).toBe(6);
+    await runInDurableObject(relay(), async (_, state) => {
+      expect(state.storage.kv.get("muse:chat")).toBeUndefined();
+    });
   });
 
   it("reuses the encrypted pair and rotates only on a rejected cached token", async () => {

@@ -87,6 +87,8 @@ function acknowledged(body: Bytes, sessionId: string) {
 const REFUSAL =
   /busy|running|in.progress|active|pending|queued|archived|closed|deleted|duplicate|conflict|approval|limit/gi;
 
+const READ_ONLY = "muse_chat_rejected:read_only_session";
+
 function refusal(body: Bytes) {
   let code: unknown;
   let text = "";
@@ -140,13 +142,12 @@ class Control {
   }
 }
 
-export async function sendGadget(
+async function exchange(
   device: Gadget,
   storage: DurableObjectStorage,
   message: string,
-  timeoutMs: number,
+  signal: AbortSignal,
 ): Promise<Outcome> {
-  const signal = AbortSignal.timeout(timeoutMs);
   let socket: WebSocket | undefined;
   let sent = false;
   let rejected: number | null = null;
@@ -216,4 +217,37 @@ export async function sendGadget(
   } finally {
     if (socket?.readyState === WebSocket.OPEN) socket.close(1000);
   }
+}
+
+// The side chat that replaced the secret's one. A new secret ignores it.
+const CHAT_KEY = "muse:chat";
+interface Replacement {
+  replaces: string;
+  sessionId: string;
+}
+
+/** Sends one text to the dedicated side chat. When Muse has made that chat read-only,
+ * starts a new one, as any unknown session ID does, and sends the refused text there. */
+export async function sendGadget(
+  device: Gadget,
+  storage: DurableObjectStorage,
+  message: string,
+  timeoutMs: number,
+): Promise<Outcome> {
+  const signal = AbortSignal.timeout(timeoutMs);
+  const saved = storage.kv.get<Replacement>(CHAT_KEY);
+  const sessionId = saved?.replaces === device.sessionId ? saved.sessionId : device.sessionId;
+  const outcome = await exchange({ ...device, sessionId }, storage, message, signal);
+  if (outcome.state !== "cleared" || outcome.reason !== READ_ONLY) return outcome;
+  const next = crypto.randomUUID();
+  const retried = await exchange({ ...device, sessionId: next }, storage, message, signal);
+  // Keep the new chat unless Muse certainly has no message in it.
+  if (retried.state !== "cleared") {
+    try {
+      storage.kv.put<Replacement>(CHAT_KEY, { replaces: device.sessionId, sessionId: next });
+    } catch {
+      // The message still arrived. The next one starts another chat.
+    }
+  }
+  return retried;
 }
