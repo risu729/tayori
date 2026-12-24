@@ -161,13 +161,16 @@ describe("forwarding", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("clears the record on 429, 3xx and 5xx so the next attempt resends", async () => {
+  it("clears the record on 408, 429, 3xx and 5xx so the next attempt resends", async () => {
     await activate("grok-a-inbox");
-    for (const status of [429, 302, 500, 503]) {
+    for (const status of [408, 429, 302, 500, 503]) {
       const responses = [new Response(null, { status }), new Response(null, { status: 202 })];
       const { calls } = mockTarget(() => responses.shift()!);
       const id = `op_retry-${status}`;
       expect((await worker.fetch(await signedRequest(notification(), { id }))).status).toBe(503);
+      // `fire` records a 408 or 5xx as `unknown`; a webhook keeps the status.
+      const route = (await relay().getRoutes()).find((r) => r.source === "fumi")!;
+      expect(route.targets[0]).toMatchObject({ lastStatus: String(status) });
       expect((await worker.fetch(await signedRequest(notification(), { id }))).status).toBe(200);
       expect(calls).toHaveLength(2);
       vi.restoreAllMocks();

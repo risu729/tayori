@@ -50,7 +50,8 @@ interface Send {
   id: string;
   target: string;
   at: number;
-  /** `maybe`: the Relay got no answer, or could not record it. A refused send is dropped. */
+  /** `maybe`: no answer, one the Relay could not record, or a 500 to a `fire`. A refused
+   * send is dropped. */
   ran: "in-flight" | "yes" | "maybe";
   /** Until when the Relay must hold back the next send, when it could not record this one. */
   lockedUntil: number;
