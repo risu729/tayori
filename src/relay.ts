@@ -114,23 +114,24 @@ async function post(
     // Only bearer receivers use the id; it is not sent to a third-party API.
     headers["webhook-id"] = webhookId;
   }
+  let response: Response;
   try {
-    const response = await fetch(resolved.endpoint.url, {
+    response = await fetch(resolved.endpoint.url, {
       method: "POST",
       headers,
       body,
       redirect: "manual",
       signal: AbortSignal.timeout(resolved.config.timeoutMs ?? LIMITS.forwardTimeoutMs),
     });
-    await response.body?.cancel();
-    return classifyResponse(response.status);
   } catch (error) {
-    // A timeout may fire after the target received the request; anything
-    // else failed before a response and is safe to resend.
-    return error instanceof DOMException && error.name === "TimeoutError"
-      ? { state: "unknown", reason: "timeout" }
-      : { state: "cleared", status: null, reason: "network_error" };
+    // No response came. The Workers runtime reports a refused connection and one
+    // lost after the target received the request alike, so either may have arrived.
+    const timeout = error instanceof DOMException && error.name === "TimeoutError";
+    return { state: "unknown", reason: timeout ? "timeout" : "network_error" };
   }
+  // The status decides the outcome; a body that fails later changes nothing.
+  await response.body?.cancel().catch(() => undefined);
+  return classifyResponse(response.status);
 }
 
 /** One instance (named "relay") holds every route, delivery record and target status. */

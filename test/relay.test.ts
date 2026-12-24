@@ -211,7 +211,7 @@ describe("forwarding", () => {
     expect(calls).toHaveLength(2);
   });
 
-  it("resends after a network error before any response", async () => {
+  it("resends a webhook after a network error", async () => {
     await activate("grok-a-inbox");
     let first = true;
     const { calls } = mockTarget(() => {
@@ -503,6 +503,20 @@ describe("fire", () => {
       status: "forwarded",
     });
     expect(cleared.calls).toHaveLength(2);
+  });
+
+  it("never resends after a lost connection, which may have come after the request", async () => {
+    await resetFires();
+    expect((await relay().setActive("to-grok", "grok-a-desk", nextLease())).ok).toBe(true);
+    const { calls } = mockTarget(() => {
+      throw new TypeError("Network connection lost.");
+    });
+    expect(await relay().fire("to-grok", "claude-20261128-010")).toEqual({ error: "unknown" });
+    expect(await relay().fire("to-grok", "claude-20261128-010")).toEqual({ error: "unknown" });
+    expect(calls).toHaveLength(1);
+    const route = (await relay().getRoutes()).find((r) => r.source === "to-grok")!;
+    expect(route.fire).toMatchObject({ leftHour: grokPerHour - 1 });
+    expect(route.targets[0]).toMatchObject({ lastStatus: "unknown", lastReason: "network_error" });
   });
 
   it("limits sends per hour, counting a send in flight, and reports it", async () => {
