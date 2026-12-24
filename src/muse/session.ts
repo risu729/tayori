@@ -242,7 +242,12 @@ export async function sendGadget(
   const next = crypto.randomUUID();
   const retried = await exchange({ ...device, sessionId: next }, storage, message, signal);
   // Keep the new chat unless Muse certainly has no message in it.
-  if (retried.state !== "cleared")
-    storage.kv.put<Replacement>(CHAT_KEY, { replaces: device.sessionId, sessionId: next });
+  if (retried.state !== "cleared") {
+    try {
+      storage.kv.put<Replacement>(CHAT_KEY, { replaces: device.sessionId, sessionId: next });
+    } catch {
+      // The message still arrived. The next one starts another chat.
+    }
+  }
   return retried;
 }

@@ -60,6 +60,7 @@ type Mode =
   | "cut-busy"
   | "read-only"
   | "all-read-only"
+  | "read-only-then-cut"
   | "disconnect"
   | "no-ack"
   | "bad-tag"
@@ -125,8 +126,9 @@ function mockMuse(mode: Mode = "accept") {
         else if (mode === "cut-busy") {
           server.send(decode(fixture.busy[0]!));
           server.close();
-        } else if (mode === "all-read-only" || (mode === "read-only" && connections === 1))
+        } else if (mode === "all-read-only" || (mode.startsWith("read-only") && connections === 1))
           server.send(decode(fixture.readOnly));
+        else if (mode === "read-only-then-cut") server.close();
         else if (mode === "read-only") server.send(decode(fixture.acceptedNew));
         else if (mode === "bad-tag") server.send(new Uint8Array(24));
         else if (
@@ -324,6 +326,26 @@ describe("Muse Gadget", () => {
     expect(await fire("002")).toEqual({ status: "forwarded" });
     expect(sent).toHaveLength(15);
     expect(chats().at(2)).toBe(fixture.registrationId);
+  });
+
+  it("keeps the new side chat when its first receipt is lost", async () => {
+    mockMuse("read-only-then-cut");
+    expect(await fire()).toEqual({ error: "unknown" });
+    await runInDurableObject(relay(), async (_, state) => {
+      expect(state.storage.kv.get("muse:chat")).toEqual({
+        replaces: device.sessionId,
+        sessionId: fixture.registrationId,
+      });
+    });
+  });
+
+  it("ignores a replacement chat that belongs to an earlier secret", async () => {
+    await runInDurableObject(relay(), async (_, state) => {
+      state.storage.kv.put("muse:chat", { replaces: "earlier", sessionId: fixture.registrationId });
+    });
+    mockMuse();
+    // The accepted receipt names the secret's own chat.
+    expect(await fire()).toEqual({ status: "forwarded" });
   });
 
   it("keeps the old side chat when Muse refuses the new one too", async () => {
