@@ -161,9 +161,9 @@ Deployed configuration, changed only through a reviewed PR:
    - No response, because of a timeout or a network error: `unknown`. The
      Workers runtime reports a refused connection and one lost after the target
      received the request with the same error, `Network connection lost.`
-     (measured 2026-12-24 with workerd 1.20261217.1), so either may have
-     arrived. The next attempt resends, which may cause a duplicate run that the
-     receiver absorbs.
+     (measured locally on 2026-12-24 with workerd 1.20261217.1), so either may
+     have arrived. The next attempt resends, which may cause a duplicate run
+     that the receiver absorbs.
 5. **Answer the source.** Return 200 when the delivery is `forwarded`.
    Otherwise, including when the Relay itself fails, return 503. If saving a
    `forwarded` record fails, the source may see an error and resend; the
@@ -212,10 +212,12 @@ matching `^[a-z0-9][a-z0-9-]{0,31}-[0-9]{8}-[0-9]{3,4}$`, such as
      a message ID confirming the dedicated side chat counts as forwarded.
    - The timeout is the target's `timeoutMs` (10 s for `claude`, 20 s for
      `muse`), else 3 s.
-5. **Answer.** `forwarded`, or `unknown` for a timeout, a network error or a
+5. **Answer.** `forwarded`, or `unknown` for a send without a response or a
    failed call into the Relay (it may have sent already), or `unavailable` for
-   any cleared outcome. HTTP webhook responses are classified as for `/in/`. An
-   ambiguous Muse chat receipt after sending also counts as `unknown`.
+   any cleared outcome. HTTP responses are classified as for `/in/`, so a 5xx is
+   taken to mean that the receiver did not act on the request. A Muse exchange
+   that fails before the chat message is sent is `cleared`; an ambiguous one
+   after that is `unknown`.
 
 Each fire is logged with the principal, user agent, source, handoff id and
 outcome, never headers, URL paths, keys or message text.
@@ -294,8 +296,9 @@ can end, a restart, waits to each side of the 60 s lock, the hour, the day and
 the 7 days, and `set_active` calls with older, equal and newer leases. After
 each event it checks what the sender and the receiver see:
 
-- A handoff id is sent at most once in 7 days unless the target refused it, and
-  a webhook is not sent again after a 200.
+- A handoff id is sent at most once in 7 days unless the target refused it. A
+  webhook is not sent again for 7 days after a 200, unless saving that record
+  failed.
 - No id has two sends at once, and Muse has one exchange at a time.
 - A call is refused only for a reason this page gives, and never sends over a
   limit. The sends left that `get_routes` reports are exact.
@@ -303,8 +306,8 @@ each event it checks what the sender and the receiver see:
 
 It assumes that a send ends inside its 60 s lock, which a separate test checks
 for every target's timeout. It does not cover signatures, bodies and headers,
-the Muse exchange itself, or a receiver that acts on a request it answered with
-an error; the example tests cover the first three.
+the Muse exchange itself, a target without a secret, or a receiver that acts on
+a request it answered with an error; the example tests cover all but the last.
 
 When you change the Relay's states, add the new event or ending to the walk, and
 break the new rule in the code once to see the walk fail.

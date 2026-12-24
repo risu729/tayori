@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createExecutionContext, runInDurableObject } from "cloudflare:test";
 import { handleIngress } from "../src/ingress.ts";
 import { ROUTES, SOURCES, TARGETS } from "../src/config.ts";
-import { classifyResponse, relayStub } from "../src/relay.ts";
+import { classifyResponse, Relay, relayStub } from "../src/relay.ts";
 import { nextLease, notification, signedRequest } from "./helpers.ts";
 
 const worker = exports.default;
@@ -517,6 +517,17 @@ describe("fire", () => {
     const route = (await relay().getRoutes()).find((r) => r.source === "to-grok")!;
     expect(route.fire).toMatchObject({ leftHour: grokPerHour - 1 });
     expect(route.targets[0]).toMatchObject({ lastStatus: "unknown", lastReason: "network_error" });
+  });
+
+  it("leaves no record when the target has no secret, so a later fire can send", async () => {
+    await runInDurableObject(relay(), async (instance, state) => {
+      const unset = new Relay(state, { ...env, TARGET_CLAUDE: undefined } as unknown as Env);
+      expect(await unset.fire("to-claude", "desk-20261128-011")).toEqual({ error: "unavailable" });
+      mockTarget(() => new Response(null, { status: 200 }));
+      expect(await instance.fire("to-claude", "desk-20261128-011")).toEqual({
+        status: "forwarded",
+      });
+    });
   });
 
   it("limits sends per hour, counting a send in flight, and reports it", async () => {

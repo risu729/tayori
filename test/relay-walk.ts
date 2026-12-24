@@ -1,7 +1,6 @@
 // oxlint-disable no-await-in-loop -- Each event depends on the state the previous one left.
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
-import { LIMITS } from "../src/config.ts";
 import { Relay, relayStub, type Outcome } from "../src/relay.ts";
 
 // Walks the real Relay through every order of a fixed set of events: each event is applied
@@ -11,10 +10,11 @@ import { Relay, relayStub, type Outcome } from "../src/relay.ts";
 // What is checked is what a sender and a receiver see, kept in `World.sends` and `World.leases`
 // beside the Relay, never read from its tables. docs/design.md is the source of each rule.
 
-export const LOCK = LIMITS.sendingLockMs;
-export const WEEK = LIMITS.retentionMs;
+// The times in docs/design.md, written out so that a changed constant fails the walk.
+export const LOCK = 60 * 1000;
 export const HOUR = 60 * 60 * 1000;
 export const DAY = 24 * HOUR;
+export const WEEK = 7 * DAY;
 const START = Date.UTC(2026, 10, 28);
 /** The unix time the walks' leases count from. */
 const LEASE = START / 1000 - 1000;
@@ -28,6 +28,8 @@ export type Ending =
   /** The receiver answered 500, so by the design it did not run. */
   | "refused"
   | "refused-save-fails"
+  /** The receiver answered 401, which clears the record too. */
+  | "rejected"
   /** The Relay's own timeout, or a connection lost after the request left. */
   | "timeout"
   | "lost";
@@ -94,6 +96,7 @@ export class World {
   /** True until a call first awaits. A send after that means its checks may be stale. */
   private calling = false;
   private late = false;
+  private firstAt = "";
   private readonly state: DurableObjectState;
   private readonly setup: Setup;
 
@@ -130,7 +133,10 @@ export class World {
           status: 200,
           body: { cancel: () => Promise.reject(new TypeError("Network connection lost.")) },
         } as unknown as Response);
-      else resolve(new Response(null, { status: how.startsWith("ok") ? 200 : 500 }));
+      else {
+        const status = how.startsWith("ok") ? 200 : how === "rejected" ? 401 : 500;
+        resolve(new Response(null, { status }));
+      }
     };
     return promise;
   }
@@ -149,6 +155,11 @@ export class World {
       else resolve({ state: "cleared", status: 400, reason: "muse_chat_rejected" });
     };
     return promise;
+  }
+
+  /** Whether the Relay holds back Muse sends: its only state in memory between calls. */
+  get busy(): boolean {
+    return (this.relay as unknown as { museSending: boolean }).museSending;
   }
 
   activeOf(source: string): string | null {
@@ -200,7 +211,10 @@ export class World {
     this.late = false;
     this.calling = true;
     const answer = limit
-      ? this.relay.fire(source, id).then((r) => ("status" in r ? r.status : r.error))
+      ? this.relay.fire(source, id).then((result) => {
+          if ("firstAt" in result) this.firstAt = result.firstAt;
+          return "status" in result ? result.status : result.error;
+        })
       : this.relay.deliver(source, id, new Uint8Array());
     this.calling = false;
     const broken: string[] = [];
@@ -255,6 +269,8 @@ export class World {
     )
       expected = "rate_limited";
     else expected = "a send";
+    if (text === "already_forwarded" && this.firstAt !== new Date(earlier[0]!.at).toISOString())
+      broken.push(`reported ${this.firstAt} as the first send`);
     if (text !== expected) broken.push(`answered ${text} without a send, expected ${expected}`);
     return broken;
   }
@@ -271,7 +287,7 @@ export class World {
     settle(how);
     const text = await answer;
     this.answers.add(`${this.setup.limits[send.source] ? "fire" : "deliver"}:${text}`);
-    const ran = how.startsWith("ok") ? "yes" : how.startsWith("refused") ? "no" : "maybe";
+    const ran = how.startsWith("ok") ? "yes" : how === "timeout" || how === "lost" ? "maybe" : "no";
     if (this.saveFails) {
       send.ran = "maybe";
       send.lockedUntil = send.at + LOCK;
@@ -312,6 +328,7 @@ export class World {
       this.state.storage.sql.exec<Row>(`SELECT * FROM ${table}`).toArray();
     return JSON.stringify([
       this.waits,
+      this.busy,
       // Which of two sends started first makes no difference to what may follow.
       this.sends
         .map((send) =>
@@ -349,7 +366,7 @@ export class World {
     };
   }
 
-  /** Puts back a state with nothing in flight; the Relay keeps nothing else in memory then. */
+  /** Puts back a state with nothing in flight, and with a Relay that remembers nothing. */
   restore(snapshot: Snapshot): void {
     this.now = snapshot.now;
     this.waits = snapshot.waits;
@@ -454,7 +471,7 @@ async function explore(world: World, setup: Setup): Promise<Walk> {
         if (broken.length > 0 || seen.has(key)) continue;
         seen.add(key);
         next.push(
-          world.pending.length === 0
+          world.pending.length === 0 && !world.busy
             ? { from: world.save(), tail: [], path: now }
             : { from, tail: [...tail, event], path: now },
         );

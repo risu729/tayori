@@ -17,6 +17,7 @@ const ENDINGS: Ending[] = [
   "ok-save-fails",
   "refused",
   "refused-save-fails",
+  "rejected",
   "timeout",
   "lost",
 ];
@@ -78,7 +79,12 @@ vi.setConfig({ testTimeout: 60_000 });
 
 it.each([
   // One send an hour: a slot comes back after an hour, then the daily limit holds.
-  { limit: { perHour: 1, perDay: 2 }, waited: 3, lengths: [HOUR - 1, HOUR, DAY], least: 4000 },
+  {
+    limit: { perHour: 1, perDay: 2 },
+    waited: 3,
+    lengths: [HOUR - 1, HOUR, DAY - 1, DAY],
+    least: 4000,
+  },
   // Two sends in flight, with a third id that must wait for a slot.
   {
     limit: { perHour: 2, perDay: 2 },
