@@ -10,6 +10,7 @@ import {
 } from "./config.ts";
 import { parseTarget, type TargetEndpoint } from "./target.ts";
 import { API_HOST, parseGadget, type Gadget } from "./muse/device.ts";
+import { fumiNotification, handoffWake } from "./muse/messages.ts";
 import { sendGadget } from "./muse/session.ts";
 
 /** What the source is told: 200 for `forwarded`, 503 (retry) for anything else. */
@@ -98,7 +99,11 @@ interface HttpTarget {
   config: HttpTargetConfig;
   endpoint: TargetEndpoint;
 }
-type Resolved = HttpTarget | { gadget: Gadget; timeoutMs: number };
+interface MuseTarget {
+  gadget: Gadget;
+  timeoutMs: number;
+}
+type Resolved = HttpTarget | MuseTarget;
 
 /** POSTs to a target with its authentication and records nothing. */
 async function post(
@@ -267,10 +272,24 @@ export class Relay extends DurableObject<Env> {
     );
   }
 
+  /** Sends one text to Muse. Two registrations with the same identity can displace one
+   * another, so the caller checks `museSending` first, with no await in between. */
+  private async sendMuse(resolved: MuseTarget, message: string): Promise<Outcome> {
+    this.museSending = true;
+    try {
+      return await sendGadget(resolved.gadget, this.ctx.storage, message, resolved.timeoutMs);
+    } finally {
+      this.museSending = false;
+    }
+  }
+
+  /** Forwards one verified webhook. An HTTP target gets `body` unchanged; Muse gets a
+   * fixed text with `messageId`, the ID that ingress read from a fumi notification. */
   async deliver(
     source: string,
     webhookId: string,
     body: Uint8Array<ArrayBuffer>,
+    messageId: string | null,
   ): Promise<DeliveryResult> {
     const now = Date.now();
     this.sql.exec(`DELETE FROM deliveries WHERE updated_at < ?`, now - LIMITS.retentionMs);
@@ -300,14 +319,21 @@ export class Relay extends DurableObject<Env> {
       return "retry";
     }
     const resolved = this.resolve(target);
-    if (!resolved || "gadget" in resolved) {
+    if (!resolved || ("gadget" in resolved && !messageId)) {
       this.noteTarget(target, "config_error", "target_not_configured", now);
       log({ outcome: "unavailable", reason: "target_not_configured" });
       return "retry";
     }
+    if ("gadget" in resolved && this.museSending) {
+      log({ outcome: "unavailable", reason: "muse_busy" });
+      return "retry";
+    }
 
     this.markSending(source, webhookId, target, now);
-    const outcome = await post(resolved, webhookId, body);
+    const outcome =
+      "gadget" in resolved
+        ? await this.sendMuse(resolved, fumiNotification(messageId!))
+        : await post(resolved, webhookId, body);
     try {
       this.record(source, webhookId, target, outcome, Date.now());
     } catch {
@@ -368,8 +394,6 @@ export class Relay extends DurableObject<Env> {
       });
       return { error: "unavailable" };
     }
-    // Two registrations with the same identity can displace one another.
-    // Keep the device token rotation and chat send exclusive to this fire.
     if ("gadget" in resolved && this.museSending) {
       log({ outcome: "unavailable", reason: "muse_busy" });
       return { error: "unavailable" };
@@ -400,17 +424,7 @@ export class Relay extends DurableObject<Env> {
     // refuses a body with `text` (docs/design.md), so it gets `{}`.
     let outcome: Outcome;
     if ("gadget" in resolved) {
-      this.museSending = true;
-      try {
-        outcome = await sendGadget(
-          resolved.gadget,
-          this.ctx.storage,
-          handoffId,
-          resolved.timeoutMs,
-        );
-      } finally {
-        this.museSending = false;
-      }
+      outcome = await this.sendMuse(resolved, handoffWake(handoffId));
     } else {
       const body =
         resolved.config.auth === "claude-routine" ? "{}" : JSON.stringify({ source, handoffId });

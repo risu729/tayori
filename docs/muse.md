@@ -1,10 +1,26 @@
-# Urgent handoffs to Muse
+# Urgent handoffs and fumi notifications to Muse
+
+Muse receives two kinds of wakes in the same dedicated side chat: urgent techo
+handoffs through `to-muse`, and fumi's mail and SMS notifications while `muse`
+is the active target of the `fumi` route.
+
+## Handoffs
 
 An authenticated sender first writes an urgent handoff addressed to Muse in
 techo and waits for the push. It calls `fire("to-muse", handoffId)` once when
 the writer asks for that wake. The same call shape works for all MCP receivers.
 There is no public HTTP inlet for this source. The Worker does not read the
 repository or forward handoff contents.
+
+## fumi notifications
+
+fumi POSTs a signed notification to `/in/fumi`, as for any other target of that
+route ([request path](design.md#request-path)). The Relay sends Muse a fixed
+text with only the notification's `messageId`, such as `mail_…` or `sms_…`. Muse
+reads the message through fumi's own MCP tools, handles only that one, and does
+nothing when its state in fumi is already `kept` or `done`. That check also
+absorbs a resend after an ambiguous exchange. The `to-muse` limits do not count
+these.
 
 ## One-time setup
 
@@ -44,7 +60,8 @@ The integration relies on an unsupported service. Keep scheduled checks running.
 3. `TARGET_MUSE` is a single secret with exactly `nodeId`, `vmId`, `sessionId`,
    `sdkToken` and `refreshToken`. The helper verifies the device access token
    with the SDK and pins the selected lease. It generates a new UUID for a
-   dedicated side chat. Never share the pairing with another running gadget.
+   dedicated side chat, which the Relay replaces when Muse makes it read-only
+   ([delivery](#delivery)). Never share the pairing with another running gadget.
    Securely retire the temporary pairing files after verification. A new
    pairing replaces this secret and starts a new chat.
 
@@ -79,11 +96,13 @@ the token there to disconnect it.
 
 ## Delivery
 
-The [adapter](../src/muse) ports the text path of the
-[Linux SDK](../NOTICE.md) to Workers. The relay allows one Muse send at a
-time. It uses the same initial limits as `to-grok` (six per rolling hour and
-30 per day) and a 20 second budget for the whole exchange. A second concurrent
-Muse wake gets `unavailable` without spending a slot. Other routes continue.
+The [adapter](../src/muse) ports the text path of the [Linux SDK](../NOTICE.md)
+to Workers. The relay allows one Muse send at a time. It uses the same initial
+limits as `to-grok` (six per rolling hour and 30 per day) for `to-muse`, and a
+20 second budget for the whole exchange. A second concurrent handoff wake gets
+`unavailable` without spending a slot, and a concurrent fumi notification gets
+503, which fumi retries. Either kind of wake can hold back the other. Other
+routes continue.
 
 - Refresh device credentials through `api.muse.ai` on first use, after three
   hours, or once when the API rejects a cached access token. Journal the
@@ -101,16 +120,32 @@ Muse wake gets `unavailable` without spending a slot. Other routes continue.
   attempts with fresh leases, only before sending. Space VM wakes at least
   30 seconds apart. Persist the SDK's longer holds for throttled or refused
   requests, including `Retry-After` up to an hour.
-- Register with an empty command set. There is no device command executor,
-  file access, subscription or reply forwarding. Send one fixed instruction
-  with the validated ID to the dedicated text chat. The receiver checks the
-  pending queue for that ID and applies its existing rules. An ID grants no
-  approval. A Portal client can still guess IDs and consume the wake budget.
+- Register with an empty command set. There is no device command executor, file
+  access, subscription or reply forwarding. Send one fixed instruction with the
+  validated ID to the dedicated text chat. The receiver checks the pending
+  queue, or the message's state in fumi, and applies its existing rules. An ID
+  grants no approval. A Portal client can still guess IDs and consume the wake
+  budget.
 - Require a 2xx chat response with a message ID, the exact session ID and
-  `is_thread: true`. A failure before sending or an explicit rejection
-  releases the slot. A lost or ambiguous receipt after sending (including a 5xx)
-  is `unknown` and keeps the slot and deduplication record. Never retry the
-  handoff. A scheduled check can still pick it up.
+  `is_thread: true`. A failure before sending or an explicit rejection releases
+  the slot. For a rejection, the log and `get_routes` show the status and Muse's
+  error code or a few fixed words found in the reply, such as
+  `muse_chat_rejected:session_busy`, never the reply itself. A lost or ambiguous
+  receipt after sending (including a 5xx) is `unknown` and keeps the slot and
+  deduplication record. Never retry the handoff. A scheduled check can still
+  pick it up. A fumi notification is sent again on fumi's next attempt instead.
+- When Muse refuses with `read_only_session`, start a new side chat: connect
+  again within the same budget, send the text with a new session ID, which
+  [creates the chat](https://github.com/meta/muse-gadget-sdk/blob/dfff3ea5e2b97b493b0b6495cb290dd2221662ed/linux/README.md),
+  and keep that ID in the Relay's store unless Muse refuses it too. A new
+  `TARGET_MUSE` replaces it. The production side chat accepted messages until
+  2026-12-24 09:18 UTC and answered 409 `read_only_session` from 15:43 UTC. The
+  SDK documents neither the code nor what makes a side chat read-only.
+- The Muse API can refuse to wake a suspended VM, as it did once with 401
+  (`muse_wake`) on 2026-12-24 at 15:51 UTC. The SDK treats 401, 403 and 404 as
+  "opening the Muse app wakes it" and waits 10 minutes, as this adapter does. A
+  fumi notification then waits for fumi's next attempts or Muse's scheduled
+  mail check.
 
 ## Verification
 

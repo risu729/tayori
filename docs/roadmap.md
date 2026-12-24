@@ -57,3 +57,10 @@ linked evidence.
       [SDK interoperability tests](../test/muse.test.ts).
 - [ ] Pair a dedicated gadget, set `TARGET_MUSE` and verify a real urgent
       handoff in the [side chat and receiver queue](muse.md#verification).
+- [x] Send fumi's notifications to Muse
+      ([fumi notifications](muse.md#fumi-notifications)): techo's rules tell
+      Muse how to handle one and no longer let Grok's scheduled `set_active`
+      change `fumi`. The route switched on 2026-12-24 at 15:36 UTC. Muse
+      refused every message until the relay could replace a read-only side chat.
+      The first notification arrived at 16:26 UTC, and Muse set its state in
+      fumi 47 seconds later.

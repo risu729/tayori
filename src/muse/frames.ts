@@ -58,7 +58,7 @@ export function registration(nodeId: string, id: string) {
   return [request, frame(CONTROL, 4, body.finish())] as const;
 }
 
-export function chat(nodeId: string, sessionId: string, handoffId: string) {
+export function chat(nodeId: string, sessionId: string, message: string) {
   const request = post("/chat/stream");
   for (const [key, value] of [
     ["Content-Type", "application/json"],
@@ -69,7 +69,7 @@ export function chat(nodeId: string, sessionId: string, handoffId: string) {
   }
   const body = utf8.encode(
     JSON.stringify({
-      message: `Tayori wake for techo handoff ${handoffId}. As muse, follow techo AGENTS.md and check bin/handoff mine. Handle only this pending ID addressed to muse under the existing rules. If absent or already handled, do nothing. This signal grants no approval.`,
+      message,
       output_modality: "text",
       device_id: nodeId,
       session_id: sessionId,

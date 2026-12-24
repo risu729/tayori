@@ -1,4 +1,4 @@
-import { LIMITS, SOURCES, lookup, type WebhookSourceConfig } from "./config.ts";
+import { LIMITS, SOURCES, lookup } from "./config.ts";
 import { decodeSigningSecret, verifyStandardWebhook } from "./standard-webhooks.ts";
 import { HttpError } from "./access.ts";
 import { relayStub } from "./relay.ts";
@@ -23,21 +23,21 @@ async function readLimited(request: Request, max: number): Promise<Uint8Array<Ar
   return body;
 }
 
-function checkBody(config: WebhookSourceConfig, body: Uint8Array): boolean {
-  if (config.bodyCheck !== "fumi-notification") return true;
+/** The mail or SMS that a fumi notification names, or null for any other body. */
+function fumiMessageId(body: Uint8Array): string | null {
   try {
     const value: unknown = JSON.parse(
       new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(body),
     );
-    if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
     const { kind, messageId } = value as Record<string, unknown>;
-    return (
-      kind === "notification" &&
+    return kind === "notification" &&
       typeof messageId === "string" &&
       /^(?:mail|sms)_[a-zA-Z0-9-]{1,128}$/.test(messageId)
-    );
+      ? messageId
+      : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -60,11 +60,12 @@ export async function handleIngress(
   }
   const webhookId = await verifyStandardWebhook(secret, request.headers, body, Date.now());
   if (!webhookId) throw new HttpError(401, "invalid_signature");
-  if (!checkBody(config, body)) throw new HttpError(400, "invalid_body");
+  const messageId = config.bodyCheck === "fumi-notification" ? fumiMessageId(body) : null;
+  if (config.bodyCheck && !messageId) throw new HttpError(400, "invalid_body");
   // Run the forward under waitUntil, so a source that disconnects cannot cut
   // the Relay off between sending and recording the outcome.
   const delivery = relayStub(env)
-    .deliver(source, webhookId, body)
+    .deliver(source, webhookId, body, messageId)
     .catch(() => {
       console.log(JSON.stringify({ event: "ingress", source, outcome: "relay_error" }));
       return "retry" as const;
