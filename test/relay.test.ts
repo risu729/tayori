@@ -299,6 +299,7 @@ describe("set_active", () => {
     expect(routes[0]!.targets.map((t) => [t.name, t.configured, t.host])).toEqual([
       ["grok-a-inbox", true, "grok-a.example.invalid"],
       ["grok-b-inbox", true, "grok-b.example.invalid"],
+      ["muse", true, "api.muse.ai"],
     ]);
     expect(routes[1]).toMatchObject({ active: "claude", setAt: null });
     expect(routes[1]!.targets[0]).toMatchObject({ configured: true, host: "api.anthropic.com" });
@@ -632,11 +633,14 @@ describe("fire", () => {
 });
 
 describe("configuration", () => {
-  it("gives no target of a webhook route a longer timeout than fumi allows", () => {
+  // A Muse exchange may outlast fumi's timeout; docs/design.md says why that is safe.
+  it("gives no HTTP target of a webhook route a longer timeout than fumi allows", () => {
     for (const [source, config] of Object.entries(SOURCES)) {
       if (config.kind !== "webhook") continue;
-      for (const target of ROUTES[source]!.targets)
+      for (const target of ROUTES[source]!.targets) {
+        if (TARGETS[target]!.auth === "muse-gadget") continue;
         expect(TARGETS[target]!.timeoutMs, target).toBeUndefined();
+      }
     }
   });
 });

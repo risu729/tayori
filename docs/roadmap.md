@@ -57,3 +57,8 @@ linked evidence.
       [SDK interoperability tests](../test/muse.test.ts).
 - [ ] Pair a dedicated gadget, set `TARGET_MUSE` and verify a real urgent
       handoff in the [side chat and receiver queue](muse.md#verification).
+- [ ] Send fumi's notifications to Muse
+      ([fumi notifications](muse.md#fumi-notifications)): techo's rules tell
+      Muse how to handle one and stop Grok's scheduled `set_active` for `fumi`,
+      `set_active("fumi", "muse", …)` switches the route, and one real
+      notification is handled by Muse.
