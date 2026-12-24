@@ -141,6 +141,11 @@ routes continue.
   `TARGET_MUSE` replaces it. The production side chat accepted messages until
   2026-12-24 09:18 UTC and answered 409 `read_only_session` from 15:43 UTC. The
   SDK documents neither the code nor what makes a side chat read-only.
+- The Muse API can refuse to wake a suspended VM, as it did once with 401
+  (`muse_wake`) on 2026-12-24 at 15:51 UTC. The SDK treats 401, 403 and 404 as
+  "opening the Muse app wakes it" and waits 10 minutes, as this adapter does. A
+  fumi notification then waits for fumi's next attempts or Muse's scheduled
+  mail check.
 
 ## Verification
 
