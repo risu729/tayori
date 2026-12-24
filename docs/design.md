@@ -214,10 +214,11 @@ matching `^[a-z0-9][a-z0-9-]{0,31}-[0-9]{8}-[0-9]{3,4}$`, such as
      `muse`), else 3 s.
 5. **Answer.** `forwarded`, or `unknown` for a send without a response or a
    failed call into the Relay (it may have sent already), or `unavailable` for
-   any cleared outcome. HTTP responses are classified as for `/in/`, so a 5xx is
-   taken to mean that the receiver did not act on the request. A Muse exchange
-   that fails before the chat message is sent is `cleared`; an ambiguous one
-   after that is `unknown`.
+   any cleared outcome. HTTP responses are classified as for `/in/`, except that
+   a 5xx or 408 is `unknown`: a 524, for example, can follow a request that the
+   receiver acted on, and a send that may have arrived is never repeated (owner,
+   2026-12-24 09:29 UTC). A Muse exchange that fails before the chat message is
+   sent is `cleared`; an ambiguous one after that is `unknown`.
 
 Each fire is logged with the principal, user agent, source, handoff id and
 outcome, never headers, URL paths, keys or message text.
@@ -306,8 +307,9 @@ each event it checks what the sender and the receiver see:
 
 It assumes that a send ends inside its 60 s lock, which a separate test checks
 for every target's timeout. It does not cover signatures, bodies and headers,
-the Muse exchange itself, a target without a secret, or a receiver that acts on
-a request it answered with an error; the example tests cover all but the last.
+the Muse exchange itself, a target without a secret, or an `mcp` receiver that
+acts on a request it answered with a 3xx or a 4xx other than 408; the example
+tests cover all but the last.
 
 When you change the Relay's states, add the new event or ending to the walk, and
 break the new rule in the code once to see the walk fail.

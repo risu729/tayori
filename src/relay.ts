@@ -58,9 +58,12 @@ export type Outcome =
   | { state: "cleared"; status: number | null; reason: string }
   | { state: "unknown"; reason: string };
 
-/** The 2xx/429/3xx/5xx/other-4xx split in docs/design.md. */
-export function classifyResponse(status: number): Outcome {
+/** The 2xx/429/3xx/5xx/other-4xx split in docs/design.md. With `once`, for a send that
+ * must never repeat, an error that can follow a request the target acted on is `unknown`. */
+export function classifyResponse(status: number, once = false): Outcome {
   if (status >= 200 && status < 300) return { state: "forwarded", status };
+  if (once && (status === 408 || status >= 500))
+    return { state: "unknown", reason: `http_${status}` };
   if (status === 429 || (status >= 300 && status < 400) || status >= 500)
     return { state: "cleared", status, reason: "target_unavailable" };
   return { state: "cleared", status, reason: "target_rejected" };
@@ -102,6 +105,7 @@ async function post(
   resolved: HttpTarget,
   webhookId: string,
   body: Uint8Array<ArrayBuffer> | string,
+  once = false,
 ): Promise<Outcome> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -131,7 +135,7 @@ async function post(
   }
   // The status decides the outcome; a body that fails later changes nothing.
   await response.body?.cancel().catch(() => undefined);
-  return classifyResponse(response.status);
+  return classifyResponse(response.status, once);
 }
 
 /** One instance (named "relay") holds every route, delivery record and target status. */
@@ -410,7 +414,7 @@ export class Relay extends DurableObject<Env> {
     } else {
       const body =
         resolved.config.auth === "claude-routine" ? "{}" : JSON.stringify({ source, handoffId });
-      outcome = await post(resolved, webhookId, body);
+      outcome = await post(resolved, webhookId, body, true);
     }
     try {
       this.record(source, webhookId, target, outcome, Date.now());

@@ -25,11 +25,13 @@ export type Ending =
   | "ok"
   | "ok-body-fails"
   | "ok-save-fails"
-  /** The receiver answered 500, so by the design it did not run. */
+  /** The receiver answered 429, so by the design it did not run. */
   | "refused"
   | "refused-save-fails"
   /** The receiver answered 401, which clears the record too. */
   | "rejected"
+  /** A 500, after which the receiver may have run: only a webhook is sent again. */
+  | "error"
   /** The Relay's own timeout, or a connection lost after the request left. */
   | "timeout"
   | "lost";
@@ -48,7 +50,8 @@ interface Send {
   id: string;
   target: string;
   at: number;
-  /** `maybe`: the Relay got no answer, or could not record it. A refused send is dropped. */
+  /** `maybe`: no answer, one the Relay could not record, or a 500 to a `fire`. A refused
+   * send is dropped. */
   ran: "in-flight" | "yes" | "maybe";
   /** Until when the Relay must hold back the next send, when it could not record this one. */
   lockedUntil: number;
@@ -134,7 +137,8 @@ export class World {
           body: { cancel: () => Promise.reject(new TypeError("Network connection lost.")) },
         } as unknown as Response);
       else {
-        const status = how.startsWith("ok") ? 200 : how === "rejected" ? 401 : 500;
+        const refusal = how === "rejected" ? 401 : how === "error" ? 500 : 429;
+        const status = how.startsWith("ok") ? 200 : refusal;
         resolve(new Response(null, { status }));
       }
     };
@@ -150,7 +154,8 @@ export class World {
     const { promise, resolve } = Promise.withResolvers<Outcome>();
     this.startedAt = "muse";
     this.started = (how) => {
-      if (how === "timeout" || how === "lost") resolve({ state: "unknown", reason: how });
+      if (how === "timeout" || how === "lost" || how === "error")
+        resolve({ state: "unknown", reason: how });
       else if (how.startsWith("ok")) resolve({ state: "forwarded", status: 200 });
       else resolve({ state: "cleared", status: 400, reason: "muse_chat_rejected" });
     };
@@ -287,7 +292,9 @@ export class World {
     settle(how);
     const text = await answer;
     this.answers.add(`${this.setup.limits[send.source] ? "fire" : "deliver"}:${text}`);
-    const ran = how.startsWith("ok") ? "yes" : how === "timeout" || how === "lost" ? "maybe" : "no";
+    const unclear =
+      how === "timeout" || how === "lost" || (how === "error" && send.source in this.setup.limits);
+    const ran = how.startsWith("ok") ? "yes" : unclear ? "maybe" : "no";
     if (this.saveFails) {
       send.ran = "maybe";
       send.lockedUntil = send.at + LOCK;
