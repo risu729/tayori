@@ -18,6 +18,7 @@ const ENDINGS: Ending[] = [
   "refused",
   "refused-save-fails",
   "rejected",
+  "error",
   "timeout",
   "lost",
 ];
@@ -188,14 +189,18 @@ it("ends every send inside its lock", () => {
 it("classifies every status a target can answer", () => {
   for (let status = 200; status < 600; status++) {
     const unavailable = status === 429 || (status >= 300 && status < 400) || status >= 500;
-    expect(classifyResponse(status), String(status)).toEqual(
+    const webhook =
       status < 300
         ? { state: "forwarded", status }
         : {
             state: "cleared",
             status,
             reason: unavailable ? "target_unavailable" : "target_rejected",
-          },
+          };
+    expect(classifyResponse(status), String(status)).toEqual(webhook);
+    const unclear = status === 408 || status >= 500;
+    expect(classifyResponse(status, true), `${status} once`).toEqual(
+      unclear ? { state: "unknown", reason: `http_${status}` } : webhook,
     );
   }
 });

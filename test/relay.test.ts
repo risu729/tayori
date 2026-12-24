@@ -494,7 +494,7 @@ describe("fire", () => {
     // With all but one hourly slot taken, the retry passes only if the
     // cleared send gave its slot back.
     await seedFires("to-grok", grokPerHour - 1);
-    const responses = [new Response(null, { status: 500 }), new Response(null, { status: 200 })];
+    const responses = [new Response(null, { status: 429 }), new Response(null, { status: 200 })];
     const cleared = mockTarget(() => responses.shift()!);
     expect(await relay().fire("to-grok", "claude-20261128-003")).toEqual({
       error: "unavailable",
@@ -517,6 +517,23 @@ describe("fire", () => {
     const route = (await relay().getRoutes()).find((r) => r.source === "to-grok")!;
     expect(route.fire).toMatchObject({ leftHour: grokPerHour - 1 });
     expect(route.targets[0]).toMatchObject({ lastStatus: "unknown", lastReason: "network_error" });
+  });
+
+  it("never resends after a 5xx or 408, which may have come after the target acted", async () => {
+    await resetFires();
+    for (const [index, status] of [408, 500, 503, 524].entries()) {
+      const { calls } = mockTarget(() => new Response(null, { status }));
+      const id = `desk-20261128-02${index}`;
+      expect(await relay().fire("to-claude", id)).toEqual({ error: "unknown" });
+      expect(await relay().fire("to-claude", id)).toEqual({ error: "unknown" });
+      expect(calls).toHaveLength(1);
+      const route = (await relay().getRoutes()).find((r) => r.source === "to-claude")!;
+      expect(route.targets[0]).toMatchObject({
+        lastStatus: "unknown",
+        lastReason: `http_${status}`,
+      });
+      vi.restoreAllMocks();
+    }
   });
 
   it("leaves no record when the target has no secret, so a later fire can send", async () => {
