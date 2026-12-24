@@ -182,10 +182,14 @@ Deployed configuration, changed only through a reviewed PR:
 
 The time budget of an HTTP target is 3 s plus about 0.3 s, under fumi's 5 s
 webhook timeout. A Muse exchange can take longer. fumi then counts a failed
-attempt, but the exchange goes on under `ctx.waitUntil`, and fumi's next attempt
-gets 200 from the saved record without a second send. fumi gives up after five
-attempts over about 80 minutes; Muse's scheduled mail check finds those
-messages, because nothing has set their state in fumi.
+attempt, but the exchange goes on under `ctx.waitUntil`. If it ends `forwarded`,
+fumi's next attempt gets 200 from the saved record without a second send.
+Notifications that arrive while an exchange runs wait for fumi's next attempts,
+so the later ones of a burst can take minutes. There is no queue in the Relay,
+because fumi's rules notify only a few messages a day (about 3.5 on fumi's
+sample before activation). fumi gives up after five attempts over about 80
+minutes; Muse's scheduled mail check finds those messages, because nothing has
+set their state in fumi.
 
 Each forward is logged with the source, the target, the status, a reason and the
 age of `setAt`. Logs never contain headers, URL paths, secrets or message text.
