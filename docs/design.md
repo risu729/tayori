@@ -265,6 +265,12 @@ of a separate MCP host):
 
 Every other host or path returns 404. `workers.dev` and preview URLs are off.
 
+`/mcp` supports only MCP 2026-07-28, as the
+[handbook](https://github.com/risu729/handbook/blob/main/development/mcp-version.md)
+asks. A request in an older version gets HTTP 400 with the error code `-32022`.
+The version a client uses with the Portal does not matter here, because the
+[Portal chooses the version for each side separately](https://developers.cloudflare.com/cloudflare-one/access-controls/ai-controls/mcp-portals/#transport).
+
 | Tool                                    | What it does                           | Returns                                                   |
 | --------------------------------------- | -------------------------------------- | --------------------------------------------------------- |
 | `set_active(source, target, leaseUnix)` | Sets the active target of a `one` route | `{source, active, leaseUnix, setAt}` or a refusal reason |
