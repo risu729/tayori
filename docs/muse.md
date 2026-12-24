@@ -126,11 +126,13 @@ routes continue.
   grants no approval. A Portal client can still guess IDs and consume the wake
   budget.
 - Require a 2xx chat response with a message ID, the exact session ID and
-  `is_thread: true`. A failure before sending or an explicit rejection
-  releases the slot. A lost or ambiguous receipt after sending (including a 5xx)
-  is `unknown` and keeps the slot and deduplication record. Never retry the
-  handoff. A scheduled check can still pick it up. A fumi notification is sent
-  again on fumi's next attempt instead.
+  `is_thread: true`. A failure before sending or an explicit rejection releases
+  the slot. For a rejection, the log and `get_routes` show the status and Muse's
+  error code or a few fixed words found in the reply, such as
+  `muse_chat_rejected:session_busy`, never the reply itself. A lost or ambiguous
+  receipt after sending (including a 5xx) is `unknown` and keeps the slot and
+  deduplication record. Never retry the handoff. A scheduled check can still
+  pick it up. A fumi notification is sent again on fumi's next attempt instead.
 
 ## Verification
 
