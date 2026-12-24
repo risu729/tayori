@@ -68,9 +68,9 @@ accepted = (
 )
 
 
-def reply(data):
+def reply(data, status=200):
     return packets(*start, ServiceFrame.response(
-        2, ApplicationResponse(200, body=json.dumps(data).encode(), end_body=True)
+        2, ApplicationResponse(status, body=json.dumps(data).encode(), end_body=True)
     ))[-1]
 
 
@@ -99,6 +99,8 @@ fixture = {
     "busy": packets(*start, ServiceFrame.response(2, ApplicationResponse(409)), ServiceFrame.body_chunk(
         2, BodyChunk(b'{"error":{"code":"session_busy","message":"synthetic private text"}}', True)
     ))[2:],
+    "readOnly": reply({"error": "read_only_session"}, 409),
+    "acceptedNew": reply({**receipt, "session_id": registration_id}),
     "refused": packets(ServiceFrame.response(
         1, ApplicationResponse(403, end_body=True)
     ))[0],

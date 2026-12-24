@@ -60,7 +60,8 @@ The integration relies on an unsupported service. Keep scheduled checks running.
 3. `TARGET_MUSE` is a single secret with exactly `nodeId`, `vmId`, `sessionId`,
    `sdkToken` and `refreshToken`. The helper verifies the device access token
    with the SDK and pins the selected lease. It generates a new UUID for a
-   dedicated side chat. Never share the pairing with another running gadget.
+   dedicated side chat, which the Relay replaces when Muse makes it read-only
+   ([delivery](#delivery)). Never share the pairing with another running gadget.
    Securely retire the temporary pairing files after verification. A new
    pairing replaces this secret and starts a new chat.
 
@@ -133,6 +134,13 @@ routes continue.
   receipt after sending (including a 5xx) is `unknown` and keeps the slot and
   deduplication record. Never retry the handoff. A scheduled check can still
   pick it up. A fumi notification is sent again on fumi's next attempt instead.
+- When Muse refuses with `read_only_session`, start a new side chat: connect
+  again within the same budget, send the text with a new session ID, which
+  [creates the chat](https://github.com/meta/muse-gadget-sdk/blob/dfff3ea5e2b97b493b0b6495cb290dd2221662ed/linux/README.md),
+  and keep that ID in the Relay's store unless Muse refuses it too. A new
+  `TARGET_MUSE` replaces it. The production side chat accepted messages until
+  2026-12-24 09:18 UTC and answered 409 `read_only_session` from 15:43 UTC. The
+  SDK documents neither the code nor what makes a side chat read-only.
 
 ## Verification
 
