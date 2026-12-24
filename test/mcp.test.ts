@@ -75,7 +75,10 @@ describe("Access authentication", () => {
 
 describe("MCP tools", () => {
   it("sets the active target and lists routes through the official client", async () => {
-    const client = new Client({ name: "synthetic-agent", version: "1" });
+    const client = new Client(
+      { name: "synthetic-agent", version: "1" },
+      { versionNegotiation: { mode: { pin: "2026-07-28" } } },
+    );
     const transport = new StreamableHTTPClientTransport(new URL("https://tayori.takuk.me/mcp"), {
       fetch: async (url, init) =>
         handleMcp(new Request(url, init), env, createExecutionContext(), "user:synthetic-owner"),
@@ -115,6 +118,51 @@ describe("MCP tools", () => {
       await client.close();
     }
   });
+
+  it("refuses MCP versions before 2026-07-28", async () => {
+    const post = (body: unknown, headers: Record<string, string> = {}) =>
+      handleMcp(
+        new Request("https://tayori.takuk.me/mcp", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            ...headers,
+          },
+          body: JSON.stringify(body),
+        }),
+        env,
+        createExecutionContext(),
+        "user:synthetic-owner",
+      );
+    const responses = await Promise.all([
+      post({
+        jsonrpc: "2.0",
+        id: 0,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-11-25",
+          capabilities: {},
+          clientInfo: { name: "t", version: "1" },
+        },
+      }),
+      post(
+        {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_routes", arguments: {} },
+        },
+        { "mcp-protocol-version": "2025-11-25" },
+      ),
+    ]);
+    expect(responses.map((response) => response.status)).toEqual([400, 400]);
+    for (const reply of await Promise.all(responses.map((response) => response.json()))) {
+      expect(reply).toMatchObject({
+        error: { code: -32022, data: { supported: ["2026-07-28"] } },
+      });
+    }
+  });
 });
 
 afterEach(() => {
@@ -128,7 +176,10 @@ describe("MCP fire", () => {
       calls.push(new Request(input, init));
       return new Response("{}", { status: 200 });
     });
-    const client = new Client({ name: "synthetic-agent", version: "1" });
+    const client = new Client(
+      { name: "synthetic-agent", version: "1" },
+      { versionNegotiation: { mode: { pin: "2026-07-28" } } },
+    );
     const transport = new StreamableHTTPClientTransport(new URL("https://tayori.takuk.me/mcp"), {
       fetch: async (url, init) => {
         const request = new Request(url, init);

@@ -160,7 +160,7 @@ export async function handleMcp(
   principal: string,
 ): Promise<Response> {
   const handler = createMcpHandler(() => createRelayMcpServer(env, ctx, principal, request), {
-    legacy: "stateless",
+    legacy: "reject",
     responseMode: "json",
     maxRequestBodySize: 64 * 1024,
   });
