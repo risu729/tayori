@@ -100,7 +100,8 @@ to Workers. The relay allows one Muse send at a time. It uses the same initial
 limits as `to-grok` (six per rolling hour and 30 per day) for `to-muse`, and a
 20 second budget for the whole exchange. A second concurrent handoff wake gets
 `unavailable` without spending a slot, and a concurrent fumi notification gets
-503, which fumi retries. Other routes continue.
+503, which fumi retries. Either kind of wake can hold back the other. Other
+routes continue.
 
 - Refresh device credentials through `api.muse.ai` on first use, after three
   hours, or once when the API rejects a cached access token. Journal the
