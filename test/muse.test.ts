@@ -55,6 +55,8 @@ function deterministicKeys() {
 type Mode =
   | "accept"
   | "reject"
+  | "busy"
+  | "cut-busy"
   | "disconnect"
   | "no-ack"
   | "bad-tag"
@@ -115,7 +117,10 @@ function mockMuse(mode: Mode = "accept") {
         if (mode === "disconnect") server.close();
         else if (mode === "no-ack") server.send(decode(fixture.missingId));
         else if (mode === "reject") server.send(decode(fixture.rejected));
-        else if (mode === "bad-tag") server.send(new Uint8Array(24));
+        else if (mode === "cut-busy") {
+          server.send(decode(fixture.busy[0]!));
+          server.close();
+        } else if (mode === "bad-tag") server.send(new Uint8Array(24));
         else if (
           mode === "removed" ||
           mode === "wrongChat" ||
@@ -124,7 +129,9 @@ function mockMuse(mode: Mode = "accept") {
           mode === "unavailable"
         )
           server.send(decode(fixture[mode]));
-        else for (const frame of fixture.accepted) server.send(decode(frame));
+        else
+          for (const frame of mode === "busy" ? fixture.busy : fixture.accepted)
+            server.send(decode(frame));
       }
     });
     return new Response(null, { status: 101, webSocket: client });
@@ -269,7 +276,7 @@ describe("Muse Gadget", () => {
     });
   });
 
-  it.each(["refuse", "reject"] as const)(
+  it.each(["refuse", "reject", "cut-busy"] as const)(
     "returns the slot on an explicit rejection (%s)",
     async (mode) => {
       const { sent } = mockMuse(mode);
@@ -278,6 +285,19 @@ describe("Muse Gadget", () => {
       expect((await route()).fire!.leftHour).toBe(6);
     },
   );
+
+  it("keeps Muse's error code but not its message from a refusal", async () => {
+    mockMuse("busy");
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    expect(await fire()).toEqual({ error: "unavailable" });
+    const { targets, fire: left } = await route();
+    expect(targets[0]).toMatchObject({
+      lastStatus: "409",
+      lastReason: "muse_chat_rejected:session_busy",
+    });
+    expect(left!.leftHour).toBe(6);
+    expect(JSON.stringify(log.mock.calls)).not.toContain("private");
+  });
 
   it("reuses the encrypted pair and rotates only on a rejected cached token", async () => {
     const { calls, spy } = mockMuse();

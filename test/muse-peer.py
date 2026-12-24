@@ -96,6 +96,9 @@ fixture = {
     "rejected": packets(*start, ServiceFrame.response(
         2, ApplicationResponse(429, end_body=True)
     ))[-1],
+    "busy": packets(*start, ServiceFrame.response(2, ApplicationResponse(409)), ServiceFrame.body_chunk(
+        2, BodyChunk(b'{"error":{"code":"session_busy","message":"synthetic private text"}}', True)
+    ))[2:],
     "refused": packets(ServiceFrame.response(
         1, ApplicationResponse(403, end_body=True)
     ))[0],
