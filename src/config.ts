@@ -71,9 +71,10 @@ export const TARGETS: Readonly<Record<string, TargetConfig>> = {
   claude: { auth: "claude-routine", secret: "TARGET_CLAUDE", timeoutMs: 10_000 },
   muse: { auth: "muse-gadget", secret: "TARGET_MUSE", timeoutMs: 20_000 },
 };
-/** Each source has exactly one route, named after the source. */
+/** Each source has exactly one route, named after the source. A webhook route may list
+ * `muse` only when its `bodyCheck` yields the message ID that Muse is sent. */
 export const ROUTES: Readonly<Record<string, RouteConfig>> = {
-  fumi: { mode: "one", targets: ["grok-a-inbox", "grok-b-inbox"] },
+  fumi: { mode: "one", targets: ["grok-a-inbox", "grok-b-inbox", "muse"] },
   "to-claude": { mode: "one", targets: ["claude"] },
   "to-grok": { mode: "one", targets: ["grok-a-desk", "grok-b-desk"] },
   "to-muse": { mode: "one", targets: ["muse"] },

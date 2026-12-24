@@ -128,6 +128,29 @@ it("sends one Muse wake at a time without holding back another route", async () 
   expect(states).toBeGreaterThan(1000);
 });
 
+it("shares one Muse exchange between fumi's notifications and handoff wakes", async () => {
+  const { states, answers, failures } = await walk({
+    active: { fumi: null, "to-muse": "muse" },
+    limits: limits({ "to-muse": { perHour: 1, perDay: 1 } }),
+    events: (world) => [
+      ...(world.leases["fumi"]
+        ? calls(world, "fumi", ["op_1", "op_2"])
+        : [{ do: "activate", source: "fumi", target: "muse", lease: 1 } as const]),
+      ...calls(world, "to-muse", handoffs(1)),
+      ...ends(world),
+      ...waits(world, 1, [LOCK - 1, LOCK, WEEK, WEEK + 1]),
+    ],
+  });
+  expect(failures).toEqual([]);
+  expect(answers).toEqual([
+    "deliver:forwarded",
+    "deliver:retry",
+    ...fired.filter((answer) => answer !== "fire:rate_limited"),
+    "set_active:set",
+  ]);
+  expect(states).toBeGreaterThan(200);
+});
+
 it("forwards each webhook until it is answered, to the target of the newest lease", async () => {
   // `fire` stores a handoff under this same id, for its own source.
   const [handoff] = handoffs(1) as [string];

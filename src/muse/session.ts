@@ -122,7 +122,7 @@ class Control {
 export async function sendGadget(
   device: Gadget,
   storage: DurableObjectStorage,
-  handoffId: string,
+  message: string,
   timeoutMs: number,
 ): Promise<Outcome> {
   const signal = AbortSignal.timeout(timeoutMs);
@@ -145,7 +145,7 @@ export async function sendGadget(
       if (packet.stream === CONTROL) {
         control.accept(packet);
         if (control.registered && !sent) {
-          const data = chat(device.nodeId, device.sessionId, handoffId);
+          const data = chat(device.nodeId, device.sessionId, message);
           sent = true;
           // oxlint-disable-next-line no-await-in-loop -- Only the registration acknowledgement permits the send.
           await channel.send(data);

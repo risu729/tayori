@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { relayStub } from "../src/relay.ts";
@@ -6,6 +6,7 @@ import { parseGadget } from "../src/muse/device.ts";
 import { response } from "../src/muse/frames.ts";
 import { handshake } from "../src/muse/noise.ts";
 import { sendGadget } from "../src/muse/session.ts";
+import { nextLease, notification, signedRequest } from "./helpers.ts";
 import fixture from "./muse-peer.json" with { type: "json" };
 
 const relay = () => relayStub(env);
@@ -20,7 +21,7 @@ beforeEach(async () => {
   await runInDurableObject(relay(), async (_, state) => {
     state.storage.kv.delete("muse:tokens");
     for (const table of ["fires", "deliveries"])
-      state.storage.sql.exec(`DELETE FROM ${table} WHERE source='to-muse'`);
+      state.storage.sql.exec(`DELETE FROM ${table} WHERE source IN ('to-muse', 'fumi')`);
     state.storage.sql.exec("DELETE FROM target_status WHERE target='muse'");
   });
 });
@@ -228,6 +229,46 @@ describe("Muse Gadget", () => {
     expect((await route()).fire!.leftHour).toBe(5);
   });
 
+  describe("fumi notifications", () => {
+    const notify = async (id: string) =>
+      exports.default.fetch(await signedRequest(notification("mail_test-0001"), { id }));
+    beforeEach(async () => {
+      expect((await relay().setActive("fumi", "muse", nextLease())).ok).toBe(true);
+    });
+
+    it("sends the message ID to the side chat once, and never logs it", async () => {
+      const { sent } = mockMuse();
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      const cryptoSpy = vi.spyOn(crypto.subtle, "encrypt");
+      expect((await notify("op_muse")).status).toBe(200);
+      expect((await notify("op_muse")).status).toBe(200);
+      expect(sent).toHaveLength(5);
+      const plaintext = cryptoSpy.mock.calls
+        .map((call) => new TextDecoder().decode(call[2]))
+        .join("\n");
+      expect(plaintext).toContain("fumi notification mail_test-0001.");
+      expect(plaintext).toContain(`"session_id":"${device.sessionId}"`);
+      expect(plaintext).not.toContain("op_muse");
+      expect(JSON.stringify(log.mock.calls)).not.toContain("mail_test-0001");
+      expect((await route()).fire!.leftHour).toBe(6);
+    });
+
+    it.each(["reject", "no-ack"] as const)("answers 503 and sends again after %s", async (mode) => {
+      expect(mockMuse(mode).sent).toHaveLength(0);
+      expect((await notify("op_again")).status).toBe(503);
+      vi.restoreAllMocks();
+      const { sent } = mockMuse();
+      expect((await notify("op_again")).status).toBe(200);
+      expect(sent).toHaveLength(5);
+    });
+
+    it("fails closed when a webhook without a message ID is routed to Muse", async () => {
+      const { spy } = mockMuse();
+      expect(await relay().deliver("fumi", "op_no-id", new Uint8Array(), null)).toBe("retry");
+      expect(spy).not.toHaveBeenCalled();
+    });
+  });
+
   it.each(["refuse", "reject"] as const)(
     "returns the slot on an explicit rejection (%s)",
     async (mode) => {
@@ -307,7 +348,7 @@ describe("Muse Gadget", () => {
     expect(await fire()).toEqual({ error: "unavailable" });
     const replacement = { ...device, nodeId: "gadget-000123", refreshToken: "synthetic-other" };
     const outcome = await runInDurableObject(relay(), async (_, state) =>
-      sendGadget(replacement, state.storage, "desk-20261221-010", 5000),
+      sendGadget(replacement, state.storage, "synthetic text", 5000),
     );
     expect(outcome.state).toBe("forwarded");
     expect(calls[0]?.auth).toBe("Bearer hatch_refresh:synthetic-other");

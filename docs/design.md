@@ -49,6 +49,10 @@ for which receivers have been verified in production.
 - Add Muse Gadget delivery to Tayori now. The adapter can move out later if
   needed (owner, 2026-12-21 14:37 UTC). Keep the urgent handoff contract.
   [Muse setup and delivery](muse.md) describes the SDK and device state.
+- fumi's notifications go to Muse instead of Grok (owner, 2026-12-24 14:44 UTC:
+  "今ってfumiの通知muse宛てになってる？なってなかったらして", "do fumi's
+  notifications go to Muse now? If not, make them"). The two Grok targets stay
+  on the route, so `set_active` can switch back while Muse is unavailable.
 
 ## Words used here
 
@@ -83,7 +87,7 @@ Deployed configuration, changed only through a reviewed PR:
     "muse": { "auth": "muse-gadget", "secret": "TARGET_MUSE", "timeoutMs": 20000 }
   },
   "routes": {
-    "fumi": { "mode": "one", "targets": ["grok-a-inbox", "grok-b-inbox"] },
+    "fumi": { "mode": "one", "targets": ["grok-a-inbox", "grok-b-inbox", "muse"] },
     "to-claude": { "mode": "one", "targets": ["claude"] },
     "to-grok": { "mode": "one", "targets": ["grok-a-desk", "grok-b-desk"] },
     "to-muse": { "mode": "one", "targets": ["muse"] }
@@ -152,6 +156,10 @@ Deployed configuration, changed only through a reviewed PR:
    - It marks the delivery `sending`, with that target.
    - It POSTs the body bytes unchanged, with the target's authentication, the
      same `webhook-id` header, a 3 s timeout and `redirect: "manual"`.
+   - When the target is `muse`, it instead sends a fixed text carrying only the
+     body's `messageId` through [the Muse Gadget protocol](muse.md#delivery),
+     with a 20 s timeout. While another Muse exchange runs, it answers 503
+     without sending.
 4. **Record the outcome.** What matters is whether the request reached the
    target:
    - 2xx: `forwarded`.
@@ -164,12 +172,24 @@ Deployed configuration, changed only through a reviewed PR:
      (measured locally on 2026-12-24 with workerd 1.20261217.1), so either may
      have arrived. The next attempt resends, which may cause a duplicate run
      that the receiver absorbs.
+   - Muse: a chat receipt is `forwarded`, a failure before the text is sent or
+     an explicit rejection clears the record, and anything ambiguous after it is
+     `unknown`. As for any webhook, the next attempt resends after both.
 5. **Answer the source.** Return 200 when the delivery is `forwarded`.
    Otherwise, including when the Relay itself fails, return 503. If saving a
    `forwarded` record fails, the source may see an error and resend; the
    receiver absorbs the duplicate.
 
-The time budget is 3 s plus about 0.3 s, under fumi's 5 s webhook timeout.
+The time budget of an HTTP target is 3 s plus about 0.3 s, under fumi's 5 s
+webhook timeout. A Muse exchange can take longer. fumi then counts a failed
+attempt, but the exchange goes on under `ctx.waitUntil`. If it ends `forwarded`,
+fumi's next attempt gets 200 from the saved record without a second send.
+Notifications that arrive while an exchange runs wait for fumi's next attempts,
+so the later ones of a burst can take minutes. There is no queue in the Relay,
+because fumi's rules notify only a few messages a day (about 3.5 on fumi's
+sample before activation). fumi gives up after five attempts over about 80
+minutes; Muse's scheduled mail check finds those messages, because nothing has
+set their state in fumi.
 
 Each forward is logged with the source, the target, the status, a reason and the
 age of `setAt`. Logs never contain headers, URL paths, secrets or message text.
@@ -239,10 +259,11 @@ handoff.
 
 `set_active(source, target, leaseUnix)` is an MCP tool.
 
-- **Who calls it.** Only a Grok scheduled run on the active account calls it,
-  passing its own target and the unix time of its lease, once for `fumi` and
-  once for `to-grok` with its desk target. Webhook-started runs and inactive
-  accounts never call it.
+- **Who calls it.** For `to-grok`, only a Grok scheduled run on the active
+  account calls it, passing its own desk target and the unix time of its lease.
+  Webhook-started runs and inactive accounts never call it. For `fumi`, no
+  scheduled run calls it: it stays on `muse` until the owner asks for a switch,
+  and the call then passes the current unix time.
 - **What the relay accepts.** It refuses a `leaseUnix` older than the stored
   one, so two accounts cannot flip the route back and forth, and a target that
   the route does not list. At an equal `leaseUnix` it refuses a different
@@ -250,12 +271,12 @@ handoff.
   the lease time is when the lease was recorded and a future one would block the
   real holder until then.
 - **Staleness.** Nothing switches automatically. Every forward logs the age of
-  `setAt`, and a daily agent check compares the relay's active targets (`fumi`
-  and `to-grok`) with the owner's own record of the active account. The agent
-  may read git; the relay does not.
+  `setAt`, and a daily agent check compares the active target of `to-grok` with
+  the owner's own record of the active account, and that of `fumi` with `muse`.
+  The agent may read git; the relay does not.
 - **A switch during a delivery.** A forward that ends `unknown` is resent to the
-  new target, so both accounts may handle the same mail or SMS. The receiver's
-  "already handled" check reads fumi, not anything local to one account.
+  new target, so both receivers may handle the same mail or SMS. The receiver's
+  "already handled" check reads fumi, not anything local to one receiver.
 
 ## MCP endpoint
 
