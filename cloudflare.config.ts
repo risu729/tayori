@@ -7,16 +7,14 @@ export default defineConfig({
     name: "tayori",
     entrypoint,
     compatibilityDate,
-    domains: ["tayori.takuk.me"],
     exports: {
       Relay: exports.durableObject({ storage: "sqlite" }),
     },
     env: {
       RELAY: bindings.durableObject({ worker: "tayori", exportName: "Relay" }),
     },
-    // Equal to cf's default while domains are set (getSubdomainValues enables
-    // workers.dev only without routes or domains). Kept explicit so that removing
-    // the domains can never expose workers.dev; only the Custom Domain may serve.
+    // Always set this: without a route or domain in this file, cf turns workers.dev
+    // on by default (getSubdomainValues). risu729/infra manages the hostname.
     workersDev: false,
     // Set explicitly: for an unset value cf sends no preview setting at deploy
     // (getSubdomainValues) and leaves it to the API.

@@ -280,7 +280,7 @@ handoff.
 
 ## MCP endpoint
 
-The Worker serves one Custom Domain, `tayori.takuk.me` (owner, 2026-11-22
+The Worker serves one hostname, `tayori.takuk.me` (owner, 2026-11-22
 15:09 UTC: one host with a path bypass, as for Suguri's WebSub callback, instead
 of a separate MCP host):
 
@@ -338,8 +338,9 @@ break the new rule in the code once to see the walk fail.
 ## Deployment
 
 Every main commit whose checks pass deploys through the shared deploy action
-with the versions strategy and `deploy-triggers: true`, so CI also owns the
-Custom Domain, as risu729/infra's application domain delivery expects. The
+with the versions strategy and `deploy-triggers: true`, so CI also applies the
+`workers.dev` and preview URL settings. risu729/infra manages the hostname
+`tayori.takuk.me`; do not declare it in `cloudflare.config.ts`. The
 `production` Environment's `CLOUDFLARE_API_TOKEN` has Individual Workers Editor
 on `tayori` and Workers Routes Write on `takuk.me`; its metadata lives in infra.
 
@@ -379,11 +380,11 @@ Do not set secrets in the Cloudflare dashboard. Secrets added there on
 last deployment source, and the next strict deploy
 ([run 46138427543](https://github.com/risu729/tayori/actions/runs/46138427543))
 stopped on the `RELAY` binding's `script_name`, which the API never returns.
-With a `dash` source, `cf deploy --force` also stops, because it reads the
-Worker's routes and Custom Domains, which the CI token cannot. A settings PATCH
-through the API that restated the `Relay` export (11:30 UTC, owner approval)
-made the source `api`, a temporary `Redeploy` workflow then deployed the checked
-main commit once with `cf deploy --force`
+With a `dash` source, `cf deploy --force` also stopped, because it read the
+Worker's routes and Custom Domains, which the CI token could not. A settings
+PATCH through the API that restated the `Relay` export (11:30 UTC, owner
+approval) made the source `api`, a temporary `Redeploy` workflow then deployed
+the checked main commit once with `cf deploy --force`
 ([run 46140673163](https://github.com/risu729/tayori/actions/runs/46140673163)),
 which keeps the secrets, and the workflow was removed.
 
