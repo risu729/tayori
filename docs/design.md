@@ -280,7 +280,7 @@ handoff.
 
 ## MCP endpoint
 
-The Worker serves one Custom Domain, `tayori.takuk.me` (owner, 2026-11-22
+The Worker serves one hostname, `tayori.takuk.me` (owner, 2026-11-22
 15:09 UTC: one host with a path bypass, as for Suguri's WebSub callback, instead
 of a separate MCP host):
 
@@ -338,8 +338,9 @@ break the new rule in the code once to see the walk fail.
 ## Deployment
 
 Every main commit whose checks pass deploys through the shared deploy action
-with the versions strategy and `deploy-triggers: true`, so CI also owns the
-Custom Domain, as risu729/infra's application domain delivery expects. The
+with the versions strategy and `deploy-triggers: true`, so CI also applies the
+`workers.dev` and preview URL settings. risu729/infra manages the hostname
+`tayori.takuk.me`; do not declare it in `cloudflare.config.ts`. The
 `production` Environment's `CLOUDFLARE_API_TOKEN` has Individual Workers Editor
 on `tayori` and Workers Routes Write on `takuk.me`; its metadata lives in infra.
 
