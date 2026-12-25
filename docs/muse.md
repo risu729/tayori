@@ -37,16 +37,16 @@ The integration relies on an unsupported service. Keep scheduled checks running.
    the device credentials out from under Tayori.
 
 2. On that host, run [the helper](../tools/muse_secret.py) with the same SDK and
-   state directory, and pipe its value directly to the `TARGET_MUSE` secret of
-   the GitHub `production` environment, which every deploy
+   state directory, and store its value as the `TARGET_MUSE` secret of the
+   GitHub `production` environment, which every deploy
    [copies to the Worker](design.md#worker-secrets). The helper refuses terminal
    and regular file output. Keep shell tracing off. With `gh` signed in as the
    owner, run the following in Bash from the repository root.
 
    ```bash
    set -o pipefail
-   python3 tools/muse_secret.py | jq --exit-status --raw-output --join-output .text |
-     gh secret set TARGET_MUSE --repo risu729/tayori --env production &&
+   value="$(python3 tools/muse_secret.py | jq --exit-status --raw-output .text)" &&
+     printf '%s' "$value" | gh secret set TARGET_MUSE --repo risu729/tayori --env production &&
      gh workflow run ci.yml --repo risu729/tayori --ref main
    ```
 
