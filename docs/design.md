@@ -355,8 +355,27 @@ through the script API. A temporary `Bootstrap` workflow replaced it once with
 (run 45102502321) and the workflow was removed. Setting Worker secrets through
 the API keeps the `cf_cli` source, so later deploys are unaffected.
 
-Set secrets through the API or `cf`, not the Cloudflare dashboard. Secrets added
-in the dashboard on 2026-11-28 (09:22 and 09:24 UTC) made `dash` the Worker's
+### Worker secrets
+
+The secrets of the GitHub `production` environment are the source of truth for
+`SOURCE_FUMI_SECRET` and every `TARGET_*` secret (owner, 2026-12-25 03:16 UTC).
+Each deploy writes them to the Worker and so replaces a value changed there. To
+change one,
+[set it in GitHub](https://github.com/risu729/tayori/settings/environments) and
+run the
+[CI workflow](https://github.com/risu729/tayori/actions/workflows/ci.yml) on
+`main`.
+
+- A name that is not set in GitHub is left out of the upload, which keeps the
+  Worker's current value. Cloudflare never returns a value, so an existing one
+  moves to GitHub only when the owner enters it again or replaces it.
+- Deleting a secret in GitHub therefore does not remove it from the Worker.
+  Delete it in GitHub first, then on the Worker through the API.
+- `ACCESS_ISSUER`, `ACCESS_AUDIENCE` and `ALLOWED_PRINCIPALS` are not part of
+  this. They are still set only on the Worker.
+
+Do not set secrets in the Cloudflare dashboard. Secrets added there on
+2026-11-28 (09:22 and 09:24 UTC) made `dash` the Worker's
 last deployment source, and the next strict deploy
 ([run 46138427543](https://github.com/risu729/tayori/actions/runs/46138427543))
 stopped on the `RELAY` binding's `script_name`, which the API never returns.

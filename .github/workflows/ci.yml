@@ -105,6 +105,28 @@ jobs:
               "Main moved to ${current_sha}; ${GITHUB_SHA} is not deployed." \
               >> "${GITHUB_STEP_SUMMARY}"
           fi
+      # Every deploy overwrites the Worker's secrets with those of the
+      # production environment. An unset one is left out, which keeps the
+      # Worker's value.
+      - name: Collect the Worker secrets
+        id: secrets
+        if: ${{ steps.current.outputs.release == 'true' }}
+        env:
+          SOURCE_FUMI_SECRET: ${{ secrets.SOURCE_FUMI_SECRET }}
+          TARGET_GROK_A_INBOX: ${{ secrets.TARGET_GROK_A_INBOX }}
+          TARGET_GROK_B_INBOX: ${{ secrets.TARGET_GROK_B_INBOX }}
+          TARGET_GROK_A_DESK: ${{ secrets.TARGET_GROK_A_DESK }}
+          TARGET_GROK_B_DESK: ${{ secrets.TARGET_GROK_B_DESK }}
+          TARGET_CLAUDE: ${{ secrets.TARGET_CLAUDE }}
+          TARGET_MUSE: ${{ secrets.TARGET_MUSE }}
+        run: |-
+          json="$(jq --null-input --compact-output '$ENV
+            | {SOURCE_FUMI_SECRET, TARGET_GROK_A_INBOX, TARGET_GROK_B_INBOX,
+               TARGET_GROK_A_DESK, TARGET_GROK_B_DESK, TARGET_CLAUDE,
+               TARGET_MUSE}
+            | with_entries(select(.value != ""))')"
+          if [[ "${json}" == "{}" ]]; then json=""; fi
+          echo "json=${json}" >> "${GITHUB_OUTPUT}"
       - name: Deploy the checked Worker
         if: ${{ steps.current.outputs.release == 'true' }}
         uses: risu729/wrangler-deploy-action@v4.2.0
@@ -120,6 +142,7 @@ jobs:
           deploy-triggers: 'true'
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          secrets-json: ${{ steps.secrets.outputs.json }}
       - name: Record the deployed commit
         if: ${{ steps.current.outputs.release == 'true' }}
         run: |-

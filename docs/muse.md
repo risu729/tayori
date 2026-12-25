@@ -37,25 +37,20 @@ The integration relies on an unsupported service. Keep scheduled checks running.
    the device credentials out from under Tayori.
 
 2. On that host, run [the helper](../tools/muse_secret.py) with the same SDK and
-   state directory. Pipe it directly to the
-   [Cloudflare Worker secret API](https://developers.cloudflare.com/api/workers/secrets/methods/update/)
-   for `tayori`. The helper emits the complete JSON request body for one secret.
-   It refuses terminal and regular file output. Keep shell tracing, request
-   dumps and verbose logs off. For example, with an existing protected curl
-   configuration containing the authorization header and the account ID in the
-   environment, run the following in Bash from the repository root.
+   state directory, and store its value as the `TARGET_MUSE` secret of the
+   GitHub `production` environment, which every deploy
+   [copies to the Worker](design.md#worker-secrets). The helper refuses terminal
+   and regular file output. Keep shell tracing off. With `gh` signed in as the
+   owner, run the following in Bash from the repository root.
 
    ```bash
    set -o pipefail
-   python3 tools/muse_secret.py | curl -q --fail --silent --show-error \
-     --config "$CF_AUTH_CONFIG" --request PUT --header 'Content-Type: application/json' \
-     --data-binary @- --output /dev/null \
-     "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID:?}/workers/scripts/tayori/secrets"
+   value="$(python3 tools/muse_secret.py | jq --exit-status --raw-output .text)" &&
+     printf '%s' "$value" | gh secret set TARGET_MUSE --repo risu729/tayori --env production &&
+     gh workflow run ci.yml --repo risu729/tayori --ref main
    ```
 
-   This updates production. Check the active deployment first. Use a token
-   scoped to the Worker. Keep the dashboard out of the deployment path
-   ([deployment history](design.md#deployment)).
+   The last command deploys `main`, which updates production.
 
 3. `TARGET_MUSE` is a single secret with exactly `nodeId`, `vmId`, `sessionId`,
    `sdkToken` and `refreshToken`. The helper verifies the device access token
@@ -157,9 +152,10 @@ routes continue.
 3. Confirm a matching acknowledgement from Muse in techo. The chat receipt
    alone says nothing about completion. Keep credentials, chat text and
    private identifiers out of issue reports.
-4. To disable, remove `TARGET_MUSE` through the API, unpair the gadget in the
-   Muse app and revoke its dedicated SDK token. Other routes are independent.
-   Replace a lost pairing with a new one. Do not replay old wake IDs.
+4. To disable, delete `TARGET_MUSE` in GitHub and then on the Worker
+   ([how](design.md#worker-secrets)), unpair the gadget in the Muse app and
+   revoke its dedicated SDK token. Other routes are independent. Replace a lost
+   pairing with a new one. Do not replay old wake IDs.
 
 ## Offline checks
 

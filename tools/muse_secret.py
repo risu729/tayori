@@ -1,4 +1,4 @@
-"""Build one Cloudflare secret update from a dedicated Linux SDK pairing."""
+"""Build one Worker secret update from a dedicated Linux SDK pairing."""
 
 import json
 import logging
@@ -48,7 +48,7 @@ def gadget(saved, sdk_token):
 
 def main():
     if not stat.S_ISFIFO(os.fstat(sys.stdout.fileno()).st_mode):
-        sys.exit("Pipe directly to the Worker secret API client.")
+        sys.exit("Pipe the output as docs/muse.md shows. It holds credentials.")
     logging.disable(logging.CRITICAL)
     try:
         saved = config.load_json(config.PAIRING_FILE)
