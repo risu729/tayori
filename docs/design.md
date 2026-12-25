@@ -380,11 +380,11 @@ Do not set secrets in the Cloudflare dashboard. Secrets added there on
 last deployment source, and the next strict deploy
 ([run 46138427543](https://github.com/risu729/tayori/actions/runs/46138427543))
 stopped on the `RELAY` binding's `script_name`, which the API never returns.
-With a `dash` source, `cf deploy --force` also stops, because it reads the
-Worker's routes and Custom Domains, which the CI token cannot. A settings PATCH
-through the API that restated the `Relay` export (11:30 UTC, owner approval)
-made the source `api`, a temporary `Redeploy` workflow then deployed the checked
-main commit once with `cf deploy --force`
+With a `dash` source, `cf deploy --force` also stopped, because it read the
+Worker's routes and Custom Domains, which the CI token could not. A settings
+PATCH through the API that restated the `Relay` export (11:30 UTC, owner
+approval) made the source `api`, a temporary `Redeploy` workflow then deployed
+the checked main commit once with `cf deploy --force`
 ([run 46140673163](https://github.com/risu729/tayori/actions/runs/46140673163)),
 which keeps the secrets, and the workflow was removed.
 
