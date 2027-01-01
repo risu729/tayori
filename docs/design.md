@@ -239,10 +239,11 @@ signs nothing and cannot add a header. For a pusher with
    after the owner reads a message. That has no `event_id` and no `room_id`, and
    gets 200 without a wake.
 3. **Check the IDs.** Both must have the form that Tuwunel generates, which a
-   chat's other members cannot choose. A room ID has no server name from room
-   version 12 on, Tuwunel's default. IDs of another form, such as a room created
-   with a custom ID, get 200 without a wake, and the log says `unsupported_ids`:
-   after a refusal Tuwunel would repeat them and hold back every later event.
+   chat's other members cannot choose while the server's federation is off. A
+   room ID has no server name from room version 12 on, Tuwunel's default. IDs of
+   another form, such as a room created with a custom ID, get 200 without a
+   wake, and the log says `unsupported_ids`: after a refusal Tuwunel would
+   repeat them and hold back every later event.
 4. **Deduplicate and forward** as in the [request path](#request-path), with the
    event ID as the `webhook-id`. Muse gets a fixed text with the two IDs and
    reads the message itself through matrix-mcp. The body holds the pushkey, so
@@ -260,8 +261,10 @@ chose a `sending.timeout` of 10 s and a limit of 300 s.
 
 Tuwunel also has up to four events on their way at once, while Muse takes one at
 a time. This is why a delivery waits for its turn in the Relay, in order of
-arrival: at most three other events are ahead of it, and 12 s are enough even
-when each takes as long as the slowest measured exchange (3.3 s). The longest
+arrival: at most three other Matrix events are ahead of it, and 12 s are enough
+even when each takes as long as the slowest measured exchange (3.3 s). Only such
+slow exchanges with a fumi notification or a handoff in between would take
+longer. The longest
 wait and the longest exchange together stay under the 35 s that Tuwunel waits
 for an answer (`network.http.timeout`).
 
