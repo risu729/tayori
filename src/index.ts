@@ -1,6 +1,6 @@
 import { HttpError, authenticate } from "./access.ts";
-import { HOST } from "./config.ts";
-import { handleIngress } from "./ingress.ts";
+import { HOST, MATRIX_PUSH_PATH } from "./config.ts";
+import { handleIngress, handleMatrixPush } from "./ingress.ts";
 import { handleMcp } from "./mcp.ts";
 
 export { Relay } from "./relay.ts";
@@ -19,6 +19,8 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     throw new HttpError(404, "not_found");
   const ingress = /^\/in\/([a-z0-9-]{1,64})$/.exec(url.pathname);
   if (ingress) return handleIngress(request, env, ctx, ingress[1]!);
+  const matrix = /^\/in\/([a-z0-9-]{1,64})(\/.+)$/.exec(url.pathname);
+  if (matrix?.[2] === MATRIX_PUSH_PATH) return handleMatrixPush(request, env, ctx, matrix[1]!);
   if (url.pathname === "/mcp") {
     if (!["POST", "GET", "DELETE"].includes(request.method))
       throw new HttpError(405, "method_not_allowed");

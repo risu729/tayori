@@ -6,7 +6,15 @@ import { parseGadget } from "../src/muse/device.ts";
 import { response } from "../src/muse/frames.ts";
 import { handshake } from "../src/muse/noise.ts";
 import { sendGadget } from "../src/muse/session.ts";
-import { nextLease, notification, signedRequest } from "./helpers.ts";
+import {
+  EVENT_ID,
+  matrixPush,
+  nextLease,
+  notification,
+  PUSHKEY,
+  ROOM_ID,
+  signedRequest,
+} from "./helpers.ts";
 import fixture from "./muse-peer.json" with { type: "json" };
 
 const relay = () => relayStub(env);
@@ -22,7 +30,7 @@ beforeEach(async () => {
     state.storage.kv.delete("muse:tokens");
     state.storage.kv.delete("muse:chat");
     for (const table of ["fires", "deliveries"])
-      state.storage.sql.exec(`DELETE FROM ${table} WHERE source IN ('to-muse', 'fumi')`);
+      state.storage.sql.exec(`DELETE FROM ${table} WHERE source IN ('to-muse', 'fumi', 'matrix')`);
     state.storage.sql.exec("DELETE FROM target_status WHERE target='muse'");
   });
 });
@@ -281,8 +289,46 @@ describe("Muse Gadget", () => {
 
     it("fails closed when a webhook without a message ID is routed to Muse", async () => {
       const { spy } = mockMuse();
-      expect(await relay().deliver("fumi", "op_no-id", new Uint8Array(), null)).toBe("retry");
+      expect(await relay().forward("fumi", "op_no-id", new Uint8Array(), null)).toBe("retry");
       expect(spy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("Matrix notifications", () => {
+    const push = (eventId = EVENT_ID, roomId = ROOM_ID) =>
+      exports.default.fetch(matrixPush({ event_id: eventId, room_id: roomId }));
+
+    it("sends the event and room IDs to the side chat once, and never logs them", async () => {
+      const { sent } = mockMuse();
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      const cryptoSpy = vi.spyOn(crypto.subtle, "encrypt");
+      for (let attempt = 0; attempt < 2; attempt++) {
+        // oxlint-disable-next-line no-await-in-loop -- The second one repeats the first.
+        const answer = await push();
+        expect(answer.status).toBe(200);
+        // oxlint-disable-next-line no-await-in-loop -- As above.
+        expect(await answer.json()).toEqual({ rejected: [] });
+      }
+      expect(sent).toHaveLength(5);
+      const plaintext = cryptoSpy.mock.calls
+        .map((call) => new TextDecoder().decode(call[2]))
+        .join("\n");
+      expect(plaintext).toContain(`Matrix event ${EVENT_ID} in room ${ROOM_ID}:`);
+      expect(plaintext).not.toContain(PUSHKEY);
+      const logged = JSON.stringify(log.mock.calls);
+      for (const value of [EVENT_ID, ROOM_ID, PUSHKEY]) expect(logged).not.toContain(value);
+      expect((await route()).fire!.leftHour).toBe(6);
+    });
+
+    it("sends again after a failure, without rejecting the pushkey", async () => {
+      mockMuse("reject");
+      const failed = await push();
+      expect(failed.status).toBe(503);
+      expect(await failed.json()).not.toHaveProperty("rejected");
+      vi.restoreAllMocks();
+      const { sent } = mockMuse();
+      expect((await push()).status).toBe(200);
+      expect(sent).toHaveLength(5);
     });
   });
 

@@ -1,9 +1,10 @@
 # Design
 
 Tayori is a signed webhook relay on Cloudflare Workers. A source POSTs a signed
-delivery, or an agent fires an `mcp` source through MCP; the relay verifies it,
-deduplicates it and forwards it to the target that is active for that source's
-route. The name comes from _tayori_ (便り, a letter or news).
+delivery, a Matrix server POSTs a push notification, or an agent fires an `mcp`
+source through MCP; the relay verifies it, deduplicates it and forwards it to
+the target that is active for that source's route. The name comes from _tayori_
+(便り, a letter or news).
 
 The Relay Durable Object and the MCP tools run on `tayori.takuk.me`.
 Cloudflare Access protects the MCP endpoint. See [the roadmap](roadmap.md)
@@ -53,13 +54,20 @@ for which receivers have been verified in production.
   "今ってfumiの通知muse宛てになってる？なってなかったらして", "do fumi's
   notifications go to Muse now? If not, make them"). The two Grok targets stay
   on the route, so `set_active` can switch back while Muse is unavailable.
+- A Matrix server's notifications of new messages go to Muse, on top of fumi's:
+  every one, at once and without a limit (owner, 2027-01-01 15:34 UTC:
+  "一旦来る通知全部即時送るでいい", "for now, sending every notification at once
+  is fine"). The first chats are Slack's, bridged as in nebus
+  [ADR 0004](https://github.com/risu729/nebus/blob/main/docs/adr/0004-slack-through-matrix.md).
+  LINE and LinkedIn wait for the owner's approval.
 
 ## Words used here
 
 - **Source**: a sender. A `webhook` source POSTs into `/in/<source>`, for
-  example `fumi`; an `mcp` source is fired through the MCP tool `fire`, for
-  example `to-claude`. Each source has exactly one route, named after the
-  source.
+  example `fumi`; a `matrix-push` source is a Matrix server that POSTs below
+  `/in/<source>`, for example `matrix`; an `mcp` source is fired through the MCP
+  tool `fire`, for example `to-claude`. Each source has exactly one route, named
+  after the source.
 - **Target**: the receiver of a delivery, such as `grok-b-inbox` or a paired
   gadget.
 - **Route**: which targets a source's deliveries go to, and how. The first build
@@ -74,6 +82,7 @@ Deployed configuration, changed only through a reviewed PR:
 {
   "sources": {
     "fumi": { "kind": "webhook", "secret": "SOURCE_FUMI_SECRET", "bodyCheck": "fumi-notification" },
+    "matrix": { "kind": "matrix-push", "pushkeyHash": "SOURCE_MATRIX_PUSHKEY_SHA256" },
     "to-claude": { "kind": "mcp", "payload": "handoff-id", "limit": { "perHour": 12, "perDay": 50 } },
     "to-grok": { "kind": "mcp", "payload": "handoff-id", "limit": { "perHour": 6, "perDay": 30 } },
     "to-muse": { "kind": "mcp", "payload": "handoff-id", "limit": { "perHour": 6, "perDay": 30 } }
@@ -88,6 +97,7 @@ Deployed configuration, changed only through a reviewed PR:
   },
   "routes": {
     "fumi": { "mode": "one", "targets": ["grok-a-inbox", "grok-b-inbox", "muse"] },
+    "matrix": { "mode": "one", "targets": ["muse"] },
     "to-claude": { "mode": "one", "targets": ["claude"] },
     "to-grok": { "mode": "one", "targets": ["grok-a-desk", "grok-b-desk"] },
     "to-muse": { "mode": "one", "targets": ["muse"] }
@@ -113,6 +123,13 @@ Deployed configuration, changed only through a reviewed PR:
   must use host `api.anthropic.com` with no port or query and that path.
 
 - `SOURCE_FUMI_SECRET` is the Standard Webhooks secret that fumi signs with.
+
+- `SOURCE_MATRIX_PUSHKEY_SHA256` is the SHA-256 of the Matrix pusher's `pushkey`
+  in hex. The pushkey is 64 random characters and exists only in nebus's
+  encrypted Secret, so the hash may be public. It is therefore not a secret but
+  a value in [`cloudflare.config.ts`](../cloudflare.config.ts), as the
+  [handbook](https://github.com/risu729/handbook/blob/main/development/worker-settings.md)
+  asks. To change the pushkey, change the hash in a PR.
 
 - `TARGET_MUSE` holds a [dedicated device pairing](muse.md) and a fixed side
   chat. A missing or invalid pairing leaves just this target unconfigured.
@@ -148,6 +165,8 @@ Deployed configuration, changed only through a reviewed PR:
 2. **Deduplicate** on (`source`, `webhook-id`):
    - if it is `forwarded`, return 200;
    - if it is `sending` and still inside its 60 s lock, return 503;
+   - if Muse is the target and is taking another message, wait up to 12 s in
+     order of arrival and check again, then return 503;
    - otherwise continue.
 3. **Forward inside the Durable Object.** The Worker calls it within
    `ctx.waitUntil`, so a source that disconnects at 5 s cannot lose the record.
@@ -158,8 +177,7 @@ Deployed configuration, changed only through a reviewed PR:
      same `webhook-id` header, a 3 s timeout and `redirect: "manual"`.
    - When the target is `muse`, it instead sends a fixed text carrying only the
      body's `messageId` through [the Muse Gadget protocol](muse.md#delivery),
-     with a 20 s timeout. While another Muse exchange runs, it answers 503
-     without sending.
+     with a 20 s timeout.
 4. **Record the outcome.** What matters is whether the request reached the
    target:
    - 2xx: `forwarded`.
@@ -183,17 +201,77 @@ Deployed configuration, changed only through a reviewed PR:
 The time budget of an HTTP target is 3 s plus about 0.3 s, under fumi's 5 s
 webhook timeout. A Muse exchange can take longer. fumi then counts a failed
 attempt, but the exchange goes on under `ctx.waitUntil`. If it ends `forwarded`,
-fumi's next attempt gets 200 from the saved record without a second send.
-Notifications that arrive while an exchange runs wait for fumi's next attempts,
-so the later ones of a burst can take minutes. There is no queue in the Relay,
-because fumi's rules notify only a few messages a day (about 3.5 on fumi's
-sample before activation). fumi gives up after five attempts over about 80
-minutes; Muse's scheduled mail check finds those messages, because nothing has
-set their state in fumi.
+fumi's next attempt gets 200 from the saved record without a second send. A
+notification that arrives while an exchange runs waits up to 12 s for its turn
+and otherwise for fumi's next attempt. An exchange took 0.5 to 3.3 s in the 35
+fumi notifications forwarded on 2027-01-01 by 15:27 UTC, so a wait this long is
+rare, and the Relay has no queue of its own. fumi gives up after five attempts
+over about 80 minutes; Muse's scheduled mail check finds those messages, because
+nothing has set their state in fumi.
 
 Each forward is logged with the source, the target, the status, a reason and the
 age of `setAt`. Logs never contain headers, URL paths, secrets or message text.
 Deduplication rows are kept for 7 days.
+
+## Matrix notifications
+
+`POST https://tayori.takuk.me/in/matrix/_matrix/push/v1/notify` is a
+[push gateway](https://spec.matrix.org/latest/push-gateway-api/) for one pusher.
+Tuwunel 2.1.1 appends that path to the gateway's URL itself
+([request.rs](https://github.com/matrix-construct/tuwunel/blob/v2.1.1/src/service/pusher/request.rs)),
+signs nothing and cannot add a header. For a pusher with
+`format: "event_id_only"` it sends:
+
+```jsonc
+{
+  "notification": {
+    "event_id": "$…",
+    "room_id": "!…",
+    "counts": { "unread": 3 },
+    "devices": [{ "app_id": "tayori", "pushkey": "…", "data": { "format": "event_id_only" } }]
+  }
+}
+```
+
+1. **Verify.** The body is at most 64 KiB and names exactly one device, whose
+   `pushkey` has the configured SHA-256; otherwise the answer is 401.
+2. **Skip a count.** Tuwunel also reports a changed unread count, for example
+   after the owner reads a message. That has no `event_id` and no `room_id`, and
+   gets 200 without a wake.
+3. **Check the IDs.** Both must have the form that Tuwunel generates, which a
+   chat's other members cannot choose while the server's federation is off. A
+   room ID has no server name from room version 12 on, Tuwunel's default. IDs of
+   another form, such as a room created with a custom ID, get 200 without a
+   wake, and the log says `unsupported_ids`: after a refusal Tuwunel would
+   repeat them and hold back every later event.
+4. **Deduplicate and forward** as in the [request path](#request-path), with the
+   event ID as the `webhook-id`. Muse gets a fixed text with the two IDs and
+   reads the message itself through matrix-mcp. The body holds the pushkey, so
+   the Relay never gets it, and this route can list only `muse`.
+5. **Answer** 200 with `{"rejected":[]}`, or 503. Tayori never lists the pushkey
+   in `rejected`, because Tuwunel then
+   [deletes the pusher](https://github.com/matrix-construct/tuwunel/blob/v2.1.1/src/service/pusher/send.rs).
+
+A failure is expensive here. After any answer other than 2xx, Tuwunel holds back
+every event of the pusher, not only the failed one, for `sending.timeout` times
+the square of the failures in a row, plus up to as much again at random
+([wake.rs](https://github.com/matrix-construct/tuwunel/blob/v2.1.1/src/service/sending/sender/wake.rs)).
+With its default of 180 s, that is 3 to 6 minutes after the first failure; infra
+chose a `sending.timeout` of 10 s and a limit of 300 s.
+
+Tuwunel also has up to four events on their way at once, while Muse takes one at
+a time. This is why a delivery waits for its turn in the Relay, in order of
+arrival: at most three other Matrix events are ahead of it, and 12 s are enough
+even when each takes as long as the slowest measured exchange (3.3 s). Only such
+slow exchanges with a fumi notification or a handoff in between would take
+longer. The longest
+wait and the longest exchange together stay under the 35 s that Tuwunel waits
+for an answer (`network.http.timeout`).
+
+Those waiting are only in memory. A stored queue would answer Tuwunel at once,
+but Tuwunel already stores each event until it is delivered, also while Muse is
+unavailable. A second store would need its own retries and alarms. Add one if
+the log shows `muse_busy` for `matrix`.
 
 ## Firing an `mcp` source
 
@@ -287,8 +365,9 @@ of a separate MCP host):
 - An Access app covers the whole host, so **`/mcp`** is owner-only. The Worker
   also checks the Access JWT itself, as fumi does: issuer, audience,
   `type: "app"`, RS256 and the principal allowlist.
-- A more specific Access app bypasses **`/in/*`**, which is checked by signature
-  instead. No other Access app may cover it.
+- A more specific Access app bypasses **`/in/*`**, which is checked by
+  signature, or by pushkey for a Matrix server, instead. No other Access app may
+  cover it.
 
 Every other host or path returns 404. `workers.dev` and preview URLs are off.
 
@@ -327,7 +406,9 @@ each event it checks what the sender and the receiver see:
 - Every send goes to the target of the newest lease.
 
 It assumes that a send ends inside its 60 s lock, which a separate test checks
-for every target's timeout. It does not cover signatures, bodies and headers,
+for every target's timeout. The wait for Muse's turn only calls the walked code
+again, and [`test/relay.turns.test.ts`](../test/relay.turns.test.ts) covers it.
+The walk does not cover signatures, bodies and headers,
 the Muse exchange itself, a target without a secret, or an `mcp` receiver that
 acts on a request it answered with a 3xx or a 4xx other than 408; the example
 tests cover all but the last.

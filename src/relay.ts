@@ -10,11 +10,12 @@ import {
 } from "./config.ts";
 import { parseTarget, type TargetEndpoint } from "./target.ts";
 import { API_HOST, parseGadget, type Gadget } from "./muse/device.ts";
-import { fumiNotification, handoffWake } from "./muse/messages.ts";
+import { handoffWake } from "./muse/messages.ts";
 import { sendGadget } from "./muse/session.ts";
 
-/** What the source is told: 200 for `forwarded`, 503 (retry) for anything else. */
-export type DeliveryResult = "forwarded" | "retry";
+/** What the source is told: 200 for `forwarded`, 503 (retry) for anything else. `busy`:
+ * nothing was sent or recorded, because Muse is taking another message. */
+export type DeliveryResult = "forwarded" | "retry" | "busy";
 
 /** What `fire` tells the MCP caller. Only `forwarded` means the receiver was woken
  * now; the caller never retries `unknown` or `already_forwarded`. */
@@ -147,6 +148,8 @@ async function post(
 export class Relay extends DurableObject<Env> {
   private readonly sql: SqlStorage;
   private museSending = false;
+  /** Starts each delivery that waits for its turn with Muse, the oldest first. */
+  private readonly museQueue: (() => void)[] = [];
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -283,13 +286,52 @@ export class Relay extends DurableObject<Env> {
     }
   }
 
-  /** Forwards one verified webhook. An HTTP target gets `body` unchanged; Muse gets a
-   * fixed text with `messageId`, the ID that ingress read from a fumi notification. */
-  async deliver(
+  /** Called after each Muse send is recorded, so that a waiting duplicate sees its outcome. */
+  private nextMuseTurn(): void {
+    if (!this.museSending) this.museQueue.shift()?.();
+  }
+
+  /** Waits for a turn with Muse; false when none came in time. */
+  private async museTurn(): Promise<boolean> {
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    const start = () => {
+      clearTimeout(timer);
+      resolve(true);
+    };
+    const timer = setTimeout(() => {
+      this.museQueue.splice(this.museQueue.indexOf(start), 1);
+      resolve(false);
+    }, LIMITS.museWaitMs);
+    this.museQueue.push(start);
+    return promise;
+  }
+
+  /** Forwards one verified delivery. While Muse takes another message, it waits in order
+   * of arrival, so that a burst does not end in retries. */
+  async forwardInTurn(...delivery: Parameters<Relay["forward"]>): Promise<DeliveryResult> {
+    const result = await this.forward(...delivery);
+    if (result !== "busy") return result;
+    if (!(await this.museTurn())) {
+      const [source] = delivery;
+      console.log(
+        JSON.stringify({ event: "forward", source, outcome: "unavailable", reason: "muse_busy" }),
+      );
+      return "retry";
+    }
+    // `forward` checks everything again, and has started its send when it returns a promise.
+    const forwarded = this.forward(...delivery);
+    // Without a send, such as for a duplicate, the turn goes to the next delivery.
+    this.nextMuseTurn();
+    return forwarded;
+  }
+
+  /** Forwards one verified delivery. An HTTP target gets `body` unchanged; Muse gets
+   * `museText`, one of the fixed texts in muse/messages.ts with the IDs ingress checked. */
+  async forward(
     source: string,
     webhookId: string,
     body: Uint8Array<ArrayBuffer>,
-    messageId: string | null,
+    museText: string | null,
   ): Promise<DeliveryResult> {
     const now = Date.now();
     this.sql.exec(`DELETE FROM deliveries WHERE updated_at < ?`, now - LIMITS.retentionMs);
@@ -319,25 +361,27 @@ export class Relay extends DurableObject<Env> {
       return "retry";
     }
     const resolved = this.resolve(target);
-    if (!resolved || ("gadget" in resolved && !messageId)) {
+    if (!resolved || ("gadget" in resolved && !museText)) {
       this.noteTarget(target, "config_error", "target_not_configured", now);
       log({ outcome: "unavailable", reason: "target_not_configured" });
       return "retry";
     }
-    if ("gadget" in resolved && this.museSending) {
-      log({ outcome: "unavailable", reason: "muse_busy" });
-      return "retry";
-    }
+    if ("gadget" in resolved && this.museSending) return "busy";
 
     this.markSending(source, webhookId, target, now);
-    const outcome =
-      "gadget" in resolved
-        ? await this.sendMuse(resolved, fumiNotification(messageId!))
-        : await post(resolved, webhookId, body);
+    let outcome: Outcome;
     try {
-      this.record(source, webhookId, target, outcome, Date.now());
-    } catch {
-      // A forwarded delivery still answers 200 when saving the record fails.
+      outcome =
+        "gadget" in resolved
+          ? await this.sendMuse(resolved, museText!)
+          : await post(resolved, webhookId, body);
+      try {
+        this.record(source, webhookId, target, outcome, Date.now());
+      } catch {
+        // A forwarded delivery still answers 200 when saving the record fails.
+      }
+    } finally {
+      if ("gadget" in resolved) this.nextMuseTurn();
     }
     log({
       outcome: outcome.state,
@@ -423,17 +467,21 @@ export class Relay extends DurableObject<Env> {
     // The Relay builds the body; the caller supplies no bytes. A Project routine
     // refuses a body with `text` (docs/design.md), so it gets `{}`.
     let outcome: Outcome;
-    if ("gadget" in resolved) {
-      outcome = await this.sendMuse(resolved, handoffWake(handoffId));
-    } else {
-      const body =
-        resolved.config.auth === "claude-routine" ? "{}" : JSON.stringify({ source, handoffId });
-      outcome = await post(resolved, webhookId, body, true);
-    }
     try {
-      this.record(source, webhookId, target, outcome, Date.now());
-    } catch {
-      // The caller still learns the outcome when saving it fails.
+      if ("gadget" in resolved) {
+        outcome = await this.sendMuse(resolved, handoffWake(handoffId));
+      } else {
+        const body =
+          resolved.config.auth === "claude-routine" ? "{}" : JSON.stringify({ source, handoffId });
+        outcome = await post(resolved, webhookId, body, true);
+      }
+      try {
+        this.record(source, webhookId, target, outcome, Date.now());
+      } catch {
+        // The caller still learns the outcome when saving it fails.
+      }
+    } finally {
+      if ("gadget" in resolved) this.nextMuseTurn();
     }
     log({
       outcome: outcome.state,

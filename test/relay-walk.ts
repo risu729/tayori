@@ -220,7 +220,7 @@ export class World {
           if ("firstAt" in result) this.firstAt = result.firstAt;
           return "status" in result ? result.status : result.error;
         })
-      : this.relay.deliver(source, id, new Uint8Array(), "mail_synthetic");
+      : this.relay.forward(source, id, new Uint8Array(), "mail_synthetic");
     this.calling = false;
     const broken: string[] = [];
 
@@ -267,7 +267,7 @@ export class World {
     else if (limit && earlier.length > 0) expected = "unknown";
     else if (target === null) expected = limit ? "unavailable" : "retry";
     else if (target === "muse" && this.pending.some((other) => other.send.target === "muse"))
-      expected = limit ? "unavailable" : "retry";
+      expected = limit ? "unavailable" : "busy";
     else if (
       limit &&
       (this.used(source, HOUR) >= limit.perHour || this.used(source, DAY) >= limit.perDay)

@@ -1,8 +1,9 @@
-# Urgent handoffs and fumi notifications to Muse
+# Urgent handoffs and notifications to Muse
 
-Muse receives two kinds of wakes in the same dedicated side chat: urgent techo
-handoffs through `to-muse`, and fumi's mail and SMS notifications while `muse`
-is the active target of the `fumi` route.
+Muse receives three kinds of wakes in the same dedicated side chat: urgent techo
+handoffs through `to-muse`, fumi's mail and SMS notifications while `muse` is
+the active target of the `fumi` route, and new messages in chats bridged to
+Matrix through `matrix`.
 
 ## Handoffs
 
@@ -21,6 +22,15 @@ reads the message through fumi's own MCP tools, handles only that one, and does
 nothing when its state in fumi is already `kept` or `done`. That check also
 absorbs a resend after an ambiguous exchange. The `to-muse` limits do not count
 these.
+
+## Matrix notifications
+
+The owner's Matrix server reports each new message and each invite to
+[`/in/matrix`](design.md#matrix-notifications). The Relay sends Muse a fixed
+text with only the event ID and the room ID. Muse reads the message with
+matrix-mcp through the MCP Portal. The text gives no approval to reply or to
+mark the message as read. The `to-muse` limits do not count these either, and
+there is no other limit, so a busy chat wakes Muse once per message.
 
 ## One-time setup
 
@@ -95,9 +105,9 @@ The [adapter](../src/muse) ports the text path of the [Linux SDK](../NOTICE.md)
 to Workers. The relay allows one Muse send at a time. It uses the same initial
 limits as `to-grok` (six per rolling hour and 30 per day) for `to-muse`, and a
 20 second budget for the whole exchange. A second concurrent handoff wake gets
-`unavailable` without spending a slot, and a concurrent fumi notification gets
-503, which fumi retries. Either kind of wake can hold back the other. Other
-routes continue.
+`unavailable` without spending a slot, and a concurrent notification waits up to
+12 seconds for its turn, then gets 503, which its sender retries. Each kind of
+wake can hold back the others. Other routes continue.
 
 - Refresh device credentials through `api.muse.ai` on first use, after three
   hours, or once when the API rejects a cached access token. Journal the
@@ -118,7 +128,8 @@ routes continue.
 - Register with an empty command set. There is no device command executor, file
   access, subscription or reply forwarding. Send one fixed instruction with the
   validated ID to the dedicated text chat. The receiver checks the pending
-  queue, or the message's state in fumi, and applies its existing rules. An ID
+  queue, the message's state in fumi or the message in Matrix, and applies its
+  existing rules. An ID
   grants no approval. A Portal client can still guess IDs and consume the wake
   budget.
 - Require a 2xx chat response with a message ID, the exact session ID and
@@ -128,7 +139,7 @@ routes continue.
   `muse_chat_rejected:session_busy`, never the reply itself. A lost or ambiguous
   receipt after sending (including a 5xx) is `unknown` and keeps the slot and
   deduplication record. Never retry the handoff. A scheduled check can still
-  pick it up. A fumi notification is sent again on fumi's next attempt instead.
+  pick it up. A notification is sent again on its sender's next attempt instead.
 - When Muse refuses with `read_only_session`, start a new side chat: connect
   again within the same budget, send the text with a new session ID, which
   [creates the chat](https://github.com/meta/muse-gadget-sdk/blob/dfff3ea5e2b97b493b0b6495cb290dd2221662ed/linux/README.md),
@@ -140,7 +151,7 @@ routes continue.
   (`muse_wake`) on 2026-12-24 at 15:51 UTC. The SDK treats 401, 403 and 404 as
   "opening the Muse app wakes it" and waits 10 minutes, as this adapter does. A
   fumi notification then waits for fumi's next attempts or Muse's scheduled
-  mail check.
+  mail check, and a Matrix notification for the server's next attempts.
 
 ## Verification
 
