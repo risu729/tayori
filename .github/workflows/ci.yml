@@ -113,6 +113,8 @@ jobs:
         if: ${{ steps.current.outputs.release == 'true' }}
         env:
           SOURCE_FUMI_SECRET: ${{ secrets.SOURCE_FUMI_SECRET }}
+          SOURCE_MATRIX_PUSHKEY_SHA256: >-
+            ${{ secrets.SOURCE_MATRIX_PUSHKEY_SHA256 }}
           TARGET_GROK_A_INBOX: ${{ secrets.TARGET_GROK_A_INBOX }}
           TARGET_GROK_B_INBOX: ${{ secrets.TARGET_GROK_B_INBOX }}
           TARGET_GROK_A_DESK: ${{ secrets.TARGET_GROK_A_DESK }}
@@ -121,9 +123,9 @@ jobs:
           TARGET_MUSE: ${{ secrets.TARGET_MUSE }}
         run: |-
           json="$(jq --null-input --compact-output '$ENV
-            | {SOURCE_FUMI_SECRET, TARGET_GROK_A_INBOX, TARGET_GROK_B_INBOX,
-               TARGET_GROK_A_DESK, TARGET_GROK_B_DESK, TARGET_CLAUDE,
-               TARGET_MUSE}
+            | {SOURCE_FUMI_SECRET, SOURCE_MATRIX_PUSHKEY_SHA256,
+               TARGET_GROK_A_INBOX, TARGET_GROK_B_INBOX, TARGET_GROK_A_DESK,
+               TARGET_GROK_B_DESK, TARGET_CLAUDE, TARGET_MUSE}
             | with_entries(select(.value != ""))')"
           if [[ "${json}" == "{}" ]]; then json=""; fi
           echo "json=${json}" >> "${GITHUB_OUTPUT}"

@@ -64,3 +64,7 @@ linked evidence.
       refused every message until the relay could replace a read-only side chat.
       The first notification arrived at 16:26 UTC, and Muse set its state in
       fumi 47 seconds later.
+- [ ] Send a Matrix server's notifications to Muse
+      ([Matrix notifications](design.md#matrix-notifications)): `/in/matrix`
+      (this change), `SOURCE_MATRIX_PUSHKEY_SHA256` and the pusher from infra,
+      a rule for Muse in techo, and one real Slack message forwarded end to end.

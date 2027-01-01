@@ -267,7 +267,7 @@ export class World {
     else if (limit && earlier.length > 0) expected = "unknown";
     else if (target === null) expected = limit ? "unavailable" : "retry";
     else if (target === "muse" && this.pending.some((other) => other.send.target === "muse"))
-      expected = limit ? "unavailable" : "retry";
+      expected = limit ? "unavailable" : "busy";
     else if (
       limit &&
       (this.used(source, HOUR) >= limit.perHour || this.used(source, DAY) >= limit.perDay)

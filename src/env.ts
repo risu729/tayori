@@ -4,6 +4,7 @@ declare global {
   namespace Cloudflare {
     interface Env {
       SOURCE_FUMI_SECRET?: string;
+      SOURCE_MATRIX_PUSHKEY_SHA256?: string;
       TARGET_GROK_A_INBOX?: string;
       TARGET_GROK_B_INBOX?: string;
       TARGET_GROK_A_DESK?: string;

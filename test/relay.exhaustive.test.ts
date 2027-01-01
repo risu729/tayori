@@ -128,6 +128,27 @@ it("sends one Muse wake at a time without holding back another route", async () 
   expect(states).toBeGreaterThan(1000);
 });
 
+it("shares one Muse exchange between Matrix events and handoff wakes", async () => {
+  const { states, answers, failures } = await walk({
+    active: { matrix: "muse", "to-muse": "muse" },
+    limits: limits({ "to-muse": { perHour: 1, perDay: 1 } }),
+    events: (world) => [
+      ...calls(world, "matrix", ["$1", "$2"]),
+      ...calls(world, "to-muse", handoffs(1)),
+      ...ends(world),
+      ...waits(world, 1, [LOCK - 1, LOCK, WEEK, WEEK + 1]),
+    ],
+  });
+  expect(failures).toEqual([]);
+  expect(answers).toEqual([
+    "deliver:busy",
+    "deliver:forwarded",
+    "deliver:retry",
+    ...fired.filter((answer) => answer !== "fire:rate_limited"),
+  ]);
+  expect(states).toBeGreaterThan(200);
+});
+
 it("shares one Muse exchange between fumi's notifications and handoff wakes", async () => {
   const { states, answers, failures } = await walk({
     active: { fumi: null, "to-muse": "muse" },
@@ -143,6 +164,7 @@ it("shares one Muse exchange between fumi's notifications and handoff wakes", as
   });
   expect(failures).toEqual([]);
   expect(answers).toEqual([
+    "deliver:busy",
     "deliver:forwarded",
     "deliver:retry",
     ...fired.filter((answer) => answer !== "fire:rate_limited"),

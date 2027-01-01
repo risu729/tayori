@@ -10,11 +10,12 @@ import {
 } from "./config.ts";
 import { parseTarget, type TargetEndpoint } from "./target.ts";
 import { API_HOST, parseGadget, type Gadget } from "./muse/device.ts";
-import { fumiNotification, handoffWake } from "./muse/messages.ts";
+import { handoffWake } from "./muse/messages.ts";
 import { sendGadget } from "./muse/session.ts";
 
-/** What the source is told: 200 for `forwarded`, 503 (retry) for anything else. */
-export type DeliveryResult = "forwarded" | "retry";
+/** What the source is told: 200 for `forwarded`, 503 (retry) for anything else. `busy`:
+ * nothing was sent or recorded, because Muse is taking another message. */
+export type DeliveryResult = "forwarded" | "retry" | "busy";
 
 /** What `fire` tells the MCP caller. Only `forwarded` means the receiver was woken
  * now; the caller never retries `unknown` or `already_forwarded`. */
@@ -283,13 +284,13 @@ export class Relay extends DurableObject<Env> {
     }
   }
 
-  /** Forwards one verified webhook. An HTTP target gets `body` unchanged; Muse gets a
-   * fixed text with `messageId`, the ID that ingress read from a fumi notification. */
+  /** Forwards one verified delivery. An HTTP target gets `body` unchanged; Muse gets
+   * `museText`, one of the fixed texts in muse/messages.ts with the IDs ingress checked. */
   async deliver(
     source: string,
     webhookId: string,
     body: Uint8Array<ArrayBuffer>,
-    messageId: string | null,
+    museText: string | null,
   ): Promise<DeliveryResult> {
     const now = Date.now();
     this.sql.exec(`DELETE FROM deliveries WHERE updated_at < ?`, now - LIMITS.retentionMs);
@@ -319,20 +320,18 @@ export class Relay extends DurableObject<Env> {
       return "retry";
     }
     const resolved = this.resolve(target);
-    if (!resolved || ("gadget" in resolved && !messageId)) {
+    if (!resolved || ("gadget" in resolved && !museText)) {
       this.noteTarget(target, "config_error", "target_not_configured", now);
       log({ outcome: "unavailable", reason: "target_not_configured" });
       return "retry";
     }
-    if ("gadget" in resolved && this.museSending) {
-      log({ outcome: "unavailable", reason: "muse_busy" });
-      return "retry";
-    }
+    // Ingress calls again until its wait ends, and logs when it gives up.
+    if ("gadget" in resolved && this.museSending) return "busy";
 
     this.markSending(source, webhookId, target, now);
     const outcome =
       "gadget" in resolved
-        ? await this.sendMuse(resolved, fumiNotification(messageId!))
+        ? await this.sendMuse(resolved, museText!)
         : await post(resolved, webhookId, body);
     try {
       this.record(source, webhookId, target, outcome, Date.now());

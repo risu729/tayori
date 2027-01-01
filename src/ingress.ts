@@ -1,4 +1,5 @@
 import { LIMITS, SOURCES, lookup } from "./config.ts";
+import { fumiNotification, matrixNotification } from "./muse/messages.ts";
 import { decodeSigningSecret, verifyStandardWebhook } from "./standard-webhooks.ts";
 import { HttpError } from "./access.ts";
 import { relayStub } from "./relay.ts";
@@ -23,23 +24,66 @@ async function readLimited(request: Request, max: number): Promise<Uint8Array<Ar
   return body;
 }
 
-/** The mail or SMS that a fumi notification names, or null for any other body. */
-function fumiMessageId(body: Uint8Array): string | null {
+function record(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function jsonObject(body: Uint8Array): Record<string, unknown> | null {
   try {
-    const value: unknown = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(body),
+    return record(
+      JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(body)),
     );
-    if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-    const { kind, messageId } = value as Record<string, unknown>;
-    return kind === "notification" &&
-      typeof messageId === "string" &&
-      /^(?:mail|sms)_[a-zA-Z0-9-]{1,128}$/.test(messageId)
-      ? messageId
-      : null;
   } catch {
     return null;
   }
 }
+
+/** The mail or SMS that a fumi notification names, or null for any other body. */
+function fumiMessageId(body: Uint8Array): string | null {
+  const { kind, messageId } = jsonObject(body) ?? {};
+  return kind === "notification" &&
+    typeof messageId === "string" &&
+    /^(?:mail|sms)_[a-zA-Z0-9-]{1,128}$/.test(messageId)
+    ? messageId
+    : null;
+}
+
+/** Hands a verified delivery to the Relay and waits for its turn while Muse is busy. Runs
+ * under waitUntil, so a source that disconnects cannot cut the Relay off between sending
+ * and recording the outcome. */
+async function deliver(
+  env: Env,
+  ctx: ExecutionContext,
+  source: string,
+  webhookId: string,
+  body: Uint8Array<ArrayBuffer>,
+  museText: string | null,
+): Promise<boolean> {
+  const attempt = async () => {
+    const deadline = Date.now() + LIMITS.museWaitMs;
+    for (;;) {
+      // oxlint-disable-next-line no-await-in-loop -- Each attempt follows the previous answer.
+      const result = await relayStub(env).deliver(source, webhookId, body, museText);
+      if (result !== "busy") return result === "forwarded";
+      if (Date.now() >= deadline) {
+        console.log(JSON.stringify({ event: "ingress", source, outcome: "muse_busy" }));
+        return false;
+      }
+      // oxlint-disable-next-line no-await-in-loop -- The wait between two attempts.
+      await scheduler.wait(LIMITS.museRetryMs);
+    }
+  };
+  const delivery = attempt().catch(() => {
+    console.log(JSON.stringify({ event: "ingress", source, outcome: "relay_error" }));
+    return false;
+  });
+  ctx.waitUntil(delivery);
+  return delivery;
+}
+
+const unavailable = () => Response.json({ error: { code: "unavailable" } }, { status: 503 });
 
 /** `POST /in/<source>`: verify, then deduplicate and forward inside the Relay. */
 export async function handleIngress(
@@ -49,7 +93,7 @@ export async function handleIngress(
   source: string,
 ): Promise<Response> {
   const config = lookup(SOURCES, source);
-  // An `mcp` source is fired only through MCP, never through `/in/`.
+  // An `mcp` source is fired only through MCP, and a Matrix server has its own path.
   if (!config || config.kind !== "webhook") throw new HttpError(404, "not_found");
   if (request.method !== "POST") throw new HttpError(405, "method_not_allowed");
   const body = await readLimited(request, LIMITS.maxBodyBytes);
@@ -62,17 +106,66 @@ export async function handleIngress(
   if (!webhookId) throw new HttpError(401, "invalid_signature");
   const messageId = config.bodyCheck === "fumi-notification" ? fumiMessageId(body) : null;
   if (config.bodyCheck && !messageId) throw new HttpError(400, "invalid_body");
-  // Run the forward under waitUntil, so a source that disconnects cannot cut
-  // the Relay off between sending and recording the outcome.
-  const delivery = relayStub(env)
-    .deliver(source, webhookId, body, messageId)
-    .catch(() => {
-      console.log(JSON.stringify({ event: "ingress", source, outcome: "relay_error" }));
-      return "retry" as const;
-    });
-  ctx.waitUntil(delivery);
-  const outcome = await delivery;
-  return outcome === "forwarded"
+  const museText = messageId ? fumiNotification(messageId) : null;
+  return (await deliver(env, ctx, source, webhookId, body, museText))
     ? Response.json({ status: "forwarded" })
-    : Response.json({ error: { code: "unavailable" } }, { status: 503 });
+    : unavailable();
+}
+
+/** Whether `pushkey` has the configured SHA-256. */
+async function isPushkey(pushkey: string, expected: Uint8Array<ArrayBuffer>): Promise<boolean> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(pushkey));
+  return crypto.subtle.timingSafeEqual(digest, expected);
+}
+
+// Event IDs of room version 3 and later: a base64 SHA-256. A room ID has a server name
+// before version 12 and none from then on.
+const EVENT_ID = /^\$[A-Za-z0-9_+/-]{43}$/;
+const ROOM_ID = /^![A-Za-z0-9_-]{1,64}(?::[A-Za-z0-9.-]{1,180}(?::[0-9]{1,5})?)?$/;
+
+/** `POST /in/<source>/_matrix/push/v1/notify`: a Matrix server's call to a push gateway
+ * (https://spec.matrix.org/latest/push-gateway-api/). The server signs nothing and adds no
+ * header, so the pushkey, which only it and the pusher's creator know, authenticates it. */
+export async function handleMatrixPush(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  source: string,
+): Promise<Response> {
+  const config = lookup(SOURCES, source);
+  if (!config || config.kind !== "matrix-push") throw new HttpError(404, "not_found");
+  if (request.method !== "POST") throw new HttpError(405, "method_not_allowed");
+  const body = await readLimited(request, LIMITS.maxBodyBytes);
+  const hash = env[config.secret];
+  if (!hash || !/^[0-9a-f]{64}$/.test(hash)) {
+    console.log(JSON.stringify({ event: "ingress", source, outcome: "source_not_configured" }));
+    throw new HttpError(503, "unavailable");
+  }
+  const notification = record(jsonObject(body)?.["notification"]);
+  const devices = notification?.["devices"];
+  const pushkey =
+    Array.isArray(devices) && devices.length === 1 ? record(devices[0])?.["pushkey"] : null;
+  if (
+    !notification ||
+    typeof pushkey !== "string" ||
+    !(await isPushkey(pushkey, Uint8Array.fromHex(hash)))
+  )
+    throw new HttpError(401, "invalid_pushkey");
+  // Never list the pushkey in `rejected`: the server then deletes the pusher.
+  const accepted = () => Response.json({ rejected: [] });
+  const { event_id: eventId, room_id: roomId } = notification;
+  // Only the unread count changed, for example because the owner read a message.
+  if (eventId === undefined && roomId === undefined) return accepted();
+  if (
+    typeof eventId !== "string" ||
+    typeof roomId !== "string" ||
+    !EVENT_ID.test(eventId) ||
+    !ROOM_ID.test(roomId)
+  )
+    throw new HttpError(400, "invalid_body");
+  // The body holds the pushkey, so the Relay does not get it.
+  const text = matrixNotification(eventId, roomId);
+  return (await deliver(env, ctx, source, eventId, new Uint8Array(), text))
+    ? accepted()
+    : unavailable();
 }

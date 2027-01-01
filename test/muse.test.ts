@@ -6,7 +6,16 @@ import { parseGadget } from "../src/muse/device.ts";
 import { response } from "../src/muse/frames.ts";
 import { handshake } from "../src/muse/noise.ts";
 import { sendGadget } from "../src/muse/session.ts";
-import { nextLease, notification, signedRequest } from "./helpers.ts";
+import { LIMITS } from "../src/config.ts";
+import {
+  EVENT_ID,
+  matrixPush,
+  nextLease,
+  notification,
+  PUSHKEY,
+  ROOM_ID,
+  signedRequest,
+} from "./helpers.ts";
 import fixture from "./muse-peer.json" with { type: "json" };
 
 const relay = () => relayStub(env);
@@ -22,7 +31,7 @@ beforeEach(async () => {
     state.storage.kv.delete("muse:tokens");
     state.storage.kv.delete("muse:chat");
     for (const table of ["fires", "deliveries"])
-      state.storage.sql.exec(`DELETE FROM ${table} WHERE source IN ('to-muse', 'fumi')`);
+      state.storage.sql.exec(`DELETE FROM ${table} WHERE source IN ('to-muse', 'fumi', 'matrix')`);
     state.storage.sql.exec("DELETE FROM target_status WHERE target='muse'");
   });
 });
@@ -283,6 +292,74 @@ describe("Muse Gadget", () => {
       const { spy } = mockMuse();
       expect(await relay().deliver("fumi", "op_no-id", new Uint8Array(), null)).toBe("retry");
       expect(spy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("Matrix notifications", () => {
+    const push = (eventId = EVENT_ID, roomId = ROOM_ID) =>
+      exports.default.fetch(matrixPush({ event_id: eventId, room_id: roomId }));
+
+    it("sends the event and room IDs to the side chat once, and never logs them", async () => {
+      const { sent } = mockMuse();
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      const cryptoSpy = vi.spyOn(crypto.subtle, "encrypt");
+      for (let attempt = 0; attempt < 2; attempt++) {
+        // oxlint-disable-next-line no-await-in-loop -- The second one repeats the first.
+        const answer = await push();
+        expect(answer.status).toBe(200);
+        // oxlint-disable-next-line no-await-in-loop -- As above.
+        expect(await answer.json()).toEqual({ rejected: [] });
+      }
+      expect(sent).toHaveLength(5);
+      const plaintext = cryptoSpy.mock.calls
+        .map((call) => new TextDecoder().decode(call[2]))
+        .join("\n");
+      expect(plaintext).toContain(`Matrix event ${EVENT_ID} in room ${ROOM_ID}:`);
+      expect(plaintext).not.toContain(PUSHKEY);
+      const logged = JSON.stringify(log.mock.calls);
+      for (const value of [EVENT_ID, ROOM_ID, PUSHKEY]) expect(logged).not.toContain(value);
+      expect((await route()).fire!.leftHour).toBe(6);
+    });
+
+    it("sends again after a failure, without rejecting the pushkey", async () => {
+      mockMuse("reject");
+      const failed = await push();
+      expect(failed.status).toBe(503);
+      expect(await failed.json()).not.toHaveProperty("rejected");
+      vi.restoreAllMocks();
+      const { sent } = mockMuse();
+      expect((await push()).status).toBe(200);
+      expect(sent).toHaveLength(5);
+    });
+
+    it("delivers every event of a burst, one after another", async () => {
+      const { sent } = mockMuse();
+      // Tuwunel sends up to four at once.
+      const ids = ["a", "b", "c", "d"].map((letter) => `$${letter.repeat(43)}`);
+      const responses = await Promise.all(ids.map((id) => push(id)));
+      expect(responses.map(({ status }) => status)).toEqual([200, 200, 200, 200]);
+      expect(sent).toHaveLength(20);
+    });
+
+    it("answers 503 when Muse stays busy for the whole wait", async () => {
+      const { spy } = mockMuse();
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      let now = Date.now();
+      vi.spyOn(Date, "now").mockImplementation(() => (now += LIMITS.museWaitMs));
+      const busy = async (value: boolean) =>
+        runInDurableObject(relay(), (instance) => {
+          (instance as unknown as { museSending: boolean }).museSending = value;
+        });
+      await busy(true);
+      try {
+        expect((await push()).status).toBe(503);
+      } finally {
+        await busy(false);
+      }
+      expect(spy).not.toHaveBeenCalled();
+      expect(log).toHaveBeenCalledWith(
+        JSON.stringify({ event: "ingress", source: "matrix", outcome: "muse_busy" }),
+      );
     });
   });
 
