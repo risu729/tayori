@@ -11,6 +11,11 @@ export default defineConfig({
       Relay: exports.durableObject({ storage: "sqlite" }),
     },
     env: {
+      // The SHA-256 of the pushkey in nebus that authenticates /in/matrix. The pushkey is
+      // 64 random characters, so its hash may be public (docs/design.md).
+      SOURCE_MATRIX_PUSHKEY_SHA256: bindings.text(
+        "15835720f8f63c06fc05470556b1262447547ebb191fc7a01e6930e280d2f810",
+      ),
       RELAY: bindings.durableObject({ worker: "tayori", exportName: "Relay" }),
     },
     // Always set this: without a route or domain in this file, cf turns workers.dev

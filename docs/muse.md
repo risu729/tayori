@@ -25,7 +25,7 @@ these.
 
 ## Matrix notifications
 
-The owner's Matrix server reports each new message to
+The owner's Matrix server reports each new message and each invite to
 [`/in/matrix`](design.md#matrix-notifications). The Relay sends Muse a fixed
 text with only the event ID and the room ID. Muse reads the message with
 matrix-mcp through the MCP Portal. The text gives no approval to reply or to

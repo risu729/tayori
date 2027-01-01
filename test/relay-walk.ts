@@ -220,7 +220,7 @@ export class World {
           if ("firstAt" in result) this.firstAt = result.firstAt;
           return "status" in result ? result.status : result.error;
         })
-      : this.relay.deliver(source, id, new Uint8Array(), "mail_synthetic");
+      : this.relay.forward(source, id, new Uint8Array(), "mail_synthetic");
     this.calling = false;
     const broken: string[] = [];
 

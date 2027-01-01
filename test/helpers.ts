@@ -38,7 +38,7 @@ export const notification = (messageId = "mail_test-0001") =>
 export const PUSHKEY = "synthetic-pushkey";
 export const MATRIX_URL = "https://tayori.takuk.me/in/matrix/_matrix/push/v1/notify";
 export const EVENT_ID = `$${"aB3_-".repeat(9).slice(0, 43)}`;
-export const ROOM_ID = "!synthetic:matrix.example";
+export const ROOM_ID = "!synthetic000000000:matrix.example";
 
 /** What Tuwunel 2.1.1 sends for a pusher with `format: "event_id_only"`. */
 export function matrixPush(fields: object, pushkey: unknown = PUSHKEY): Request {

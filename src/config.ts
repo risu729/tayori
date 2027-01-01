@@ -10,10 +10,9 @@ export const LIMITS = {
   forwardTimeoutMs: 3000,
   sendingLockMs: 60_000,
   retentionMs: 7 * 24 * 60 * 60 * 1000,
-  /** How long ingress waits for its turn with Muse, which takes one message at a time.
-   * With the longest exchange (20 s) it stays under Tuwunel's 35 s (docs/design.md). */
+  /** How long a notification waits for its turn with Muse, which takes one message at a
+   * time. With the longest exchange (20 s) it stays under Tuwunel's 35 s (docs/design.md). */
   museWaitMs: 12_000,
-  museRetryMs: 500,
 } as const;
 
 /** A techo handoff id, such as `claude-20261128-001` (techo `bin/handoff`). */
@@ -21,7 +20,6 @@ export const HANDOFF_ID = /^[a-z0-9][a-z0-9-]{0,31}-[0-9]{8}-[0-9]{3,4}$/;
 
 type SecretName =
   | "SOURCE_FUMI_SECRET"
-  | "SOURCE_MATRIX_PUSHKEY_SHA256"
   | "TARGET_GROK_A_INBOX"
   | "TARGET_GROK_B_INBOX"
   | "TARGET_GROK_A_DESK"
@@ -39,8 +37,8 @@ export interface WebhookSourceConfig {
 /** A Matrix server that POSTs to `/in/<source>` + `MATRIX_PUSH_PATH` as to a push gateway. */
 export interface MatrixPushSourceConfig {
   kind: "matrix-push";
-  /** Worker secret holding the SHA-256 of the pusher's `pushkey`, in lowercase hex. */
-  secret: SecretName;
+  /** Worker variable holding the SHA-256 of the pusher's `pushkey`, in hex. */
+  pushkeyHash: "SOURCE_MATRIX_PUSHKEY_SHA256";
 }
 /** A source fired through the MCP tool `fire` with a techo handoff id only. */
 export interface McpSourceConfig {
@@ -73,7 +71,7 @@ export interface RouteConfig {
 
 export const SOURCES: Readonly<Record<string, SourceConfig>> = {
   fumi: { kind: "webhook", secret: "SOURCE_FUMI_SECRET", bodyCheck: "fumi-notification" },
-  matrix: { kind: "matrix-push", secret: "SOURCE_MATRIX_PUSHKEY_SHA256" },
+  matrix: { kind: "matrix-push", pushkeyHash: "SOURCE_MATRIX_PUSHKEY_SHA256" },
   "to-claude": { kind: "mcp", payload: "handoff-id", limit: { perHour: 12, perDay: 50 } },
   "to-grok": { kind: "mcp", payload: "handoff-id", limit: { perHour: 6, perDay: 30 } },
   "to-muse": { kind: "mcp", payload: "handoff-id", limit: { perHour: 6, perDay: 30 } },

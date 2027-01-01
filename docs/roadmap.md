@@ -66,5 +66,5 @@ linked evidence.
       fumi 47 seconds later.
 - [ ] Send a Matrix server's notifications to Muse
       ([Matrix notifications](design.md#matrix-notifications)): `/in/matrix`
-      (this change), `SOURCE_MATRIX_PUSHKEY_SHA256` and the pusher from infra,
-      a rule for Muse in techo, and one real Slack message forwarded end to end.
+      (this change), the pusher from infra, a rule for Muse in techo, and one
+      real Slack message forwarded end to end.

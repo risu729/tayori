@@ -50,9 +50,8 @@ function fumiMessageId(body: Uint8Array): string | null {
     : null;
 }
 
-/** Hands a verified delivery to the Relay and waits for its turn while Muse is busy. Runs
- * under waitUntil, so a source that disconnects cannot cut the Relay off between sending
- * and recording the outcome. */
+/** Hands a verified delivery to the Relay, under waitUntil, so a source that disconnects
+ * cannot cut the Relay off between sending and recording the outcome. */
 async function deliver(
   env: Env,
   ctx: ExecutionContext,
@@ -61,26 +60,14 @@ async function deliver(
   body: Uint8Array<ArrayBuffer>,
   museText: string | null,
 ): Promise<boolean> {
-  const attempt = async () => {
-    const deadline = Date.now() + LIMITS.museWaitMs;
-    for (;;) {
-      // oxlint-disable-next-line no-await-in-loop -- Each attempt follows the previous answer.
-      const result = await relayStub(env).deliver(source, webhookId, body, museText);
-      if (result !== "busy") return result === "forwarded";
-      if (Date.now() >= deadline) {
-        console.log(JSON.stringify({ event: "ingress", source, outcome: "muse_busy" }));
-        return false;
-      }
-      // oxlint-disable-next-line no-await-in-loop -- The wait between two attempts.
-      await scheduler.wait(LIMITS.museRetryMs);
-    }
-  };
-  const delivery = attempt().catch(() => {
-    console.log(JSON.stringify({ event: "ingress", source, outcome: "relay_error" }));
-    return false;
-  });
+  const delivery = relayStub(env)
+    .forwardInTurn(source, webhookId, body, museText)
+    .catch(() => {
+      console.log(JSON.stringify({ event: "ingress", source, outcome: "relay_error" }));
+      return "retry" as const;
+    });
   ctx.waitUntil(delivery);
-  return delivery;
+  return (await delivery) === "forwarded";
 }
 
 const unavailable = () => Response.json({ error: { code: "unavailable" } }, { status: 503 });
@@ -118,10 +105,10 @@ async function isPushkey(pushkey: string, expected: Uint8Array<ArrayBuffer>): Pr
   return crypto.subtle.timingSafeEqual(digest, expected);
 }
 
-// Event IDs of room version 3 and later: a base64 SHA-256. A room ID has a server name
-// before version 12 and none from then on.
+// The IDs that Tuwunel generates. An event ID is a base64 SHA-256 from room version 3 on. A
+// room ID is one from version 12 on, and before that 18 random characters and the server.
 const EVENT_ID = /^\$[A-Za-z0-9_+/-]{43}$/;
-const ROOM_ID = /^![A-Za-z0-9_-]{1,64}(?::[A-Za-z0-9.-]{1,180}(?::[0-9]{1,5})?)?$/;
+const ROOM_ID = /^!(?:[A-Za-z0-9_-]{43}|[A-Za-z0-9]{18}:[A-Za-z0-9.-]{1,230}(?::[0-9]{1,5})?)$/;
 
 /** `POST /in/<source>/_matrix/push/v1/notify`: a Matrix server's call to a push gateway
  * (https://spec.matrix.org/latest/push-gateway-api/). The server signs nothing and adds no
@@ -136,11 +123,6 @@ export async function handleMatrixPush(
   if (!config || config.kind !== "matrix-push") throw new HttpError(404, "not_found");
   if (request.method !== "POST") throw new HttpError(405, "method_not_allowed");
   const body = await readLimited(request, LIMITS.maxBodyBytes);
-  const hash = env[config.secret];
-  if (!hash || !/^[0-9a-f]{64}$/.test(hash)) {
-    console.log(JSON.stringify({ event: "ingress", source, outcome: "source_not_configured" }));
-    throw new HttpError(503, "unavailable");
-  }
   const notification = record(jsonObject(body)?.["notification"]);
   const devices = notification?.["devices"];
   const pushkey =
@@ -148,7 +130,7 @@ export async function handleMatrixPush(
   if (
     !notification ||
     typeof pushkey !== "string" ||
-    !(await isPushkey(pushkey, Uint8Array.fromHex(hash)))
+    !(await isPushkey(pushkey, Uint8Array.fromHex(env[config.pushkeyHash])))
   )
     throw new HttpError(401, "invalid_pushkey");
   // Never list the pushkey in `rejected`: the server then deletes the pusher.
@@ -161,8 +143,11 @@ export async function handleMatrixPush(
     typeof roomId !== "string" ||
     !EVENT_ID.test(eventId) ||
     !ROOM_ID.test(roomId)
-  )
-    throw new HttpError(400, "invalid_body");
+  ) {
+    // A refusal would not help: the server repeats it and holds back every later event.
+    console.log(JSON.stringify({ event: "ingress", source, outcome: "unsupported_ids" }));
+    return accepted();
+  }
   // The body holds the pushkey, so the Relay does not get it.
   const text = matrixNotification(eventId, roomId);
   return (await deliver(env, ctx, source, eventId, new Uint8Array(), text))

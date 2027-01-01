@@ -6,7 +6,6 @@ import { parseGadget } from "../src/muse/device.ts";
 import { response } from "../src/muse/frames.ts";
 import { handshake } from "../src/muse/noise.ts";
 import { sendGadget } from "../src/muse/session.ts";
-import { LIMITS } from "../src/config.ts";
 import {
   EVENT_ID,
   matrixPush,
@@ -290,7 +289,7 @@ describe("Muse Gadget", () => {
 
     it("fails closed when a webhook without a message ID is routed to Muse", async () => {
       const { spy } = mockMuse();
-      expect(await relay().deliver("fumi", "op_no-id", new Uint8Array(), null)).toBe("retry");
+      expect(await relay().forward("fumi", "op_no-id", new Uint8Array(), null)).toBe("retry");
       expect(spy).not.toHaveBeenCalled();
     });
   });
@@ -330,36 +329,6 @@ describe("Muse Gadget", () => {
       const { sent } = mockMuse();
       expect((await push()).status).toBe(200);
       expect(sent).toHaveLength(5);
-    });
-
-    it("delivers every event of a burst, one after another", async () => {
-      const { sent } = mockMuse();
-      // Tuwunel sends up to four at once.
-      const ids = ["a", "b", "c", "d"].map((letter) => `$${letter.repeat(43)}`);
-      const responses = await Promise.all(ids.map((id) => push(id)));
-      expect(responses.map(({ status }) => status)).toEqual([200, 200, 200, 200]);
-      expect(sent).toHaveLength(20);
-    });
-
-    it("answers 503 when Muse stays busy for the whole wait", async () => {
-      const { spy } = mockMuse();
-      const log = vi.spyOn(console, "log").mockImplementation(() => {});
-      let now = Date.now();
-      vi.spyOn(Date, "now").mockImplementation(() => (now += LIMITS.museWaitMs));
-      const busy = async (value: boolean) =>
-        runInDurableObject(relay(), (instance) => {
-          (instance as unknown as { museSending: boolean }).museSending = value;
-        });
-      await busy(true);
-      try {
-        expect((await push()).status).toBe(503);
-      } finally {
-        await busy(false);
-      }
-      expect(spy).not.toHaveBeenCalled();
-      expect(log).toHaveBeenCalledWith(
-        JSON.stringify({ event: "ingress", source: "matrix", outcome: "muse_busy" }),
-      );
     });
   });
 

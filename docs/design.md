@@ -82,7 +82,7 @@ Deployed configuration, changed only through a reviewed PR:
 {
   "sources": {
     "fumi": { "kind": "webhook", "secret": "SOURCE_FUMI_SECRET", "bodyCheck": "fumi-notification" },
-    "matrix": { "kind": "matrix-push", "secret": "SOURCE_MATRIX_PUSHKEY_SHA256" },
+    "matrix": { "kind": "matrix-push", "pushkeyHash": "SOURCE_MATRIX_PUSHKEY_SHA256" },
     "to-claude": { "kind": "mcp", "payload": "handoff-id", "limit": { "perHour": 12, "perDay": 50 } },
     "to-grok": { "kind": "mcp", "payload": "handoff-id", "limit": { "perHour": 6, "perDay": 30 } },
     "to-muse": { "kind": "mcp", "payload": "handoff-id", "limit": { "perHour": 6, "perDay": 30 } }
@@ -125,8 +125,11 @@ Deployed configuration, changed only through a reviewed PR:
 - `SOURCE_FUMI_SECRET` is the Standard Webhooks secret that fumi signs with.
 
 - `SOURCE_MATRIX_PUSHKEY_SHA256` is the SHA-256 of the Matrix pusher's `pushkey`
-  as 64 lowercase hex digits. The pushkey is a random value that only the
-  Matrix server and whoever creates the pusher know; Tayori holds just its hash.
+  in hex. The pushkey is 64 random characters and exists only in nebus's
+  encrypted Secret, so the hash may be public. It is therefore not a secret but
+  a value in [`cloudflare.config.ts`](../cloudflare.config.ts), as the
+  [handbook](https://github.com/risu729/handbook/blob/main/development/worker-settings.md)
+  asks. To change the pushkey, change the hash in a PR.
 
 - `TARGET_MUSE` holds a [dedicated device pairing](muse.md) and a fixed side
   chat. A missing or invalid pairing leaves just this target unconfigured.
@@ -162,8 +165,8 @@ Deployed configuration, changed only through a reviewed PR:
 2. **Deduplicate** on (`source`, `webhook-id`):
    - if it is `forwarded`, return 200;
    - if it is `sending` and still inside its 60 s lock, return 503;
-   - if Muse is the target and is taking another message, the Worker asks again
-     every 0.5 s for up to 12 s, then returns 503;
+   - if Muse is the target and is taking another message, wait up to 12 s in
+     order of arrival and check again, then return 503;
    - otherwise continue.
 3. **Forward inside the Durable Object.** The Worker calls it within
    `ctx.waitUntil`, so a source that disconnects at 5 s cannot lose the record.
@@ -235,9 +238,11 @@ signs nothing and cannot add a header. For a pusher with
 2. **Skip a count.** Tuwunel also reports a changed unread count, for example
    after the owner reads a message. That has no `event_id` and no `room_id`, and
    gets 200 without a wake.
-3. **Check the IDs.** Both must have the form of a Matrix ID, which leaves no
-   room for other text; otherwise the answer is 400. A room ID has no server
-   name from room version 12 on, Tuwunel's default.
+3. **Check the IDs.** Both must have the form that Tuwunel generates, which a
+   chat's other members cannot choose. A room ID has no server name from room
+   version 12 on, Tuwunel's default. IDs of another form, such as a room created
+   with a custom ID, get 200 without a wake, and the log says `unsupported_ids`:
+   after a refusal Tuwunel would repeat them and hold back every later event.
 4. **Deduplicate and forward** as in the [request path](#request-path), with the
    event ID as the `webhook-id`. Muse gets a fixed text with the two IDs and
    reads the message itself through matrix-mcp. The body holds the pushkey, so
@@ -250,21 +255,20 @@ A failure is expensive here. After any answer other than 2xx, Tuwunel holds back
 every event of the pusher, not only the failed one, for `sending.timeout` times
 the square of the failures in a row, plus up to as much again at random
 ([wake.rs](https://github.com/matrix-construct/tuwunel/blob/v2.1.1/src/service/sending/sender/wake.rs)).
-With its default of 180 s, that is 3 to 6 minutes after the first failure. It
-also sends up to four events at once, while Muse takes one at a time. This is
-why ingress waits for its turn: 12 s are enough for the fourth event even when
-the three before it take as long as the slowest measured exchange (3.3 s). The
-longest wait and the longest exchange together stay under the 35 s that Tuwunel
-waits for an answer (`network.http.timeout`).
+With its default of 180 s, that is 3 to 6 minutes after the first failure; infra
+chose a `sending.timeout` of 10 s and a limit of 300 s.
 
-A queue in the Relay would answer Tuwunel at once, but Tuwunel already stores
-each event until it is delivered and sends no more than four at a time. A second
-store would need its own retries and alarms. Add one if the log shows
-`muse_busy` for `matrix`.
+Tuwunel also has up to four events on their way at once, while Muse takes one at
+a time. This is why a delivery waits for its turn in the Relay, in order of
+arrival: at most three other events are ahead of it, and 12 s are enough even
+when each takes as long as the slowest measured exchange (3.3 s). The longest
+wait and the longest exchange together stay under the 35 s that Tuwunel waits
+for an answer (`network.http.timeout`).
 
-Tuwunel keeps the events it could not deliver, so none is lost while Muse is
-unavailable, except that a restart of Tuwunel keeps only the first 50
-(`sending.startup_netburst_keep`).
+Those waiting are only in memory. A stored queue would answer Tuwunel at once,
+but Tuwunel already stores each event until it is delivered, also while Muse is
+unavailable. A second store would need its own retries and alarms. Add one if
+the log shows `muse_busy` for `matrix`.
 
 ## Firing an `mcp` source
 
@@ -399,7 +403,9 @@ each event it checks what the sender and the receiver see:
 - Every send goes to the target of the newest lease.
 
 It assumes that a send ends inside its 60 s lock, which a separate test checks
-for every target's timeout. It does not cover signatures, bodies and headers,
+for every target's timeout. The wait for Muse's turn only calls the walked code
+again, and [`test/relay.turns.test.ts`](../test/relay.turns.test.ts) covers it.
+The walk does not cover signatures, bodies and headers,
 the Muse exchange itself, a target without a secret, or an `mcp` receiver that
 acts on a request it answered with a 3xx or a 4xx other than 408; the example
 tests cover all but the last.
@@ -431,7 +437,7 @@ the API keeps the `cf_cli` source, so later deploys are unaffected.
 ### Worker secrets
 
 The secrets of the GitHub `production` environment are the source of truth for
-every `SOURCE_*` and `TARGET_*` secret (owner, 2026-12-25 03:16 UTC).
+`SOURCE_FUMI_SECRET` and every `TARGET_*` secret (owner, 2026-12-25 03:16 UTC).
 Each deploy writes them to the Worker and so replaces a value changed there. To
 change one,
 [set it in GitHub](https://github.com/risu729/tayori/settings/environments) and
