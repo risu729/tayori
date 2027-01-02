@@ -6,16 +6,9 @@ import {
 } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LIMITS } from "../src/config.ts";
-import { FumiNotification, handleIngress, handleMatrixPush } from "../src/ingress.ts";
+import { FumiNotification, handleMatrixPush } from "../src/ingress.ts";
 import { relayStub, type Outcome } from "../src/relay.ts";
-import {
-  EVENT_ID,
-  matrixPush,
-  nextLease,
-  notification,
-  ROOM_ID,
-  signedRequest,
-} from "./helpers.ts";
+import { EVENT_ID, matrixPush, nextLease, notification, ROOM_ID } from "./helpers.ts";
 
 // Notifications that arrive while Muse takes another message wait for their turn in the
 // order of arrival (docs/design.md#matrix-notifications).
@@ -124,22 +117,25 @@ describe("turns with Muse", () => {
 
 it("finishes a delivery whose source has disconnected", async () => {
   const requests = [
-    ["fumi", handleIngress, await signedRequest(notification())],
-    ["matrix", handleMatrixPush, matrixPush({ event_id: EVENT_ID, room_id: ROOM_ID })],
+    [
+      "fumi",
+      (ctx: ExecutionContext) => new FumiNotification(ctx, env).notify("op_gone", notification()),
+    ],
+    [
+      "matrix",
+      async (ctx: ExecutionContext) => {
+        const request = matrixPush({ event_id: EVENT_ID, room_id: ROOM_ID });
+        return (await handleMatrixPush(request, env, ctx, "matrix")).ok;
+      },
+    ],
   ] as const;
-  for (const [source, handle, request] of requests) {
+  for (const [source, deliver] of requests) {
     const ctx = createExecutionContext();
     const waitUntil = vi.spyOn(ctx, "waitUntil");
     // oxlint-disable-next-line no-await-in-loop -- One source after the other.
-    expect((await handle(request, env, ctx, source)).status).toBe(200);
+    expect(await deliver(ctx), source).toBe(true);
     expect(waitUntil, source).toHaveBeenCalledOnce();
     // oxlint-disable-next-line no-await-in-loop -- As above.
     await waitOnExecutionContext(ctx);
   }
-  const ctx = createExecutionContext();
-  const waitUntil = vi.spyOn(ctx, "waitUntil");
-  const entrypoint = new FumiNotification(ctx, env);
-  expect(await entrypoint.notify("op_disconnected", notification())).toBe(true);
-  expect(waitUntil).toHaveBeenCalledOnce();
-  await waitOnExecutionContext(ctx);
 });

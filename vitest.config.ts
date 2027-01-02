@@ -9,9 +9,9 @@ export default defineConfig({
       remoteBindings: false,
       miniflare: {
         bindings: {
-          // Synthetic values only: 32 zero bytes, targets under .invalid, and a
-          // synthetic routine id and key for the pinned claude-routine host.
-          SOURCE_FUMI_SECRET: `whsec_${btoa(String.fromCharCode(...new Uint8Array(32)))}`,
+          // Synthetic values only: targets under .invalid, and a synthetic
+          // routine id and key for the pinned claude-routine host.
+
           // The SHA-256 of `PUSHKEY` in test/helpers.ts.
           SOURCE_MATRIX_PUSHKEY_SHA256: createHash("sha256")
             .update("synthetic-pushkey")

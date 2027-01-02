@@ -1,6 +1,6 @@
 import { HttpError, authenticate } from "./access.ts";
 import { HOST, MATRIX_PUSH_PATH } from "./config.ts";
-import { handleIngress, handleMatrixPush } from "./ingress.ts";
+import { handleMatrixPush } from "./ingress.ts";
 import { handleMcp } from "./mcp.ts";
 
 export { FumiNotification } from "./ingress.ts";
@@ -18,8 +18,6 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   const url = new URL(request.url);
   if (url.protocol !== "https:" || url.hostname !== HOST || url.port)
     throw new HttpError(404, "not_found");
-  const ingress = /^\/in\/([a-z0-9-]{1,64})$/.exec(url.pathname);
-  if (ingress) return handleIngress(request, env, ctx, ingress[1]!);
   const matrix = /^\/in\/([a-z0-9-]{1,64})(\/.+)$/.exec(url.pathname);
   if (matrix?.[2] === MATRIX_PUSH_PATH) return handleMatrixPush(request, env, ctx, matrix[1]!);
   if (url.pathname === "/mcp") {

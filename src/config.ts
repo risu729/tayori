@@ -6,7 +6,6 @@ export const HOST = "tayori.takuk.me";
 
 export const LIMITS = {
   maxBodyBytes: 64 * 1024,
-  timestampToleranceSeconds: 300,
   forwardTimeoutMs: 3000,
   sendingLockMs: 60_000,
   retentionMs: 7 * 24 * 60 * 60 * 1000,
@@ -19,7 +18,6 @@ export const LIMITS = {
 export const HANDOFF_ID = /^[a-z0-9][a-z0-9-]{0,31}-[0-9]{8}-[0-9]{3,4}$/;
 
 type SecretName =
-  | "SOURCE_FUMI_SECRET"
   | "TARGET_GROK_A_INBOX"
   | "TARGET_GROK_B_INBOX"
   | "TARGET_GROK_A_DESK"
@@ -27,12 +25,9 @@ type SecretName =
   | "TARGET_CLAUDE"
   | "TARGET_MUSE";
 
-/** A source that POSTs a Standard Webhooks delivery to `/in/<source>`. */
-export interface WebhookSourceConfig {
-  kind: "webhook";
-  /** Worker secret holding the source's Standard Webhooks `whsec_` secret. */
-  secret: SecretName;
-  bodyCheck?: "fumi-notification";
+/** A Worker of this account that calls its own entrypoint, such as `FumiNotification`. */
+export interface ServiceBindingSourceConfig {
+  kind: "service-binding";
 }
 /** A Matrix server that POSTs to `/in/<source>` + `MATRIX_PUSH_PATH` as to a push gateway. */
 export interface MatrixPushSourceConfig {
@@ -47,7 +42,7 @@ export interface McpSourceConfig {
   /** Sends allowed in a rolling hour and day; a cleared send gives its slot back. */
   limit: { perHour: number; perDay: number };
 }
-export type SourceConfig = WebhookSourceConfig | MatrixPushSourceConfig | McpSourceConfig;
+export type SourceConfig = ServiceBindingSourceConfig | MatrixPushSourceConfig | McpSourceConfig;
 
 /** The path that a Matrix server appends to the URL of a push gateway. */
 export const MATRIX_PUSH_PATH = "/_matrix/push/v1/notify";
@@ -70,7 +65,7 @@ export interface RouteConfig {
 }
 
 export const SOURCES: Readonly<Record<string, SourceConfig>> = {
-  fumi: { kind: "webhook", secret: "SOURCE_FUMI_SECRET", bodyCheck: "fumi-notification" },
+  fumi: { kind: "service-binding" },
   matrix: { kind: "matrix-push", pushkeyHash: "SOURCE_MATRIX_PUSHKEY_SHA256" },
   "to-claude": { kind: "mcp", payload: "handoff-id", limit: { perHour: 12, perDay: 50 } },
   "to-grok": { kind: "mcp", payload: "handoff-id", limit: { perHour: 6, perDay: 30 } },
@@ -84,9 +79,8 @@ export const TARGETS: Readonly<Record<string, TargetConfig>> = {
   claude: { auth: "claude-routine", secret: "TARGET_CLAUDE", timeoutMs: 10_000 },
   muse: { auth: "muse-gadget", secret: "TARGET_MUSE", timeoutMs: 20_000 },
 };
-/** Each source has exactly one route, named after the source. A webhook route may list
- * `muse` only when its `bodyCheck` yields the message ID that Muse is sent. A
- * `matrix-push` route lists only `muse`: its body holds the pushkey and is not forwarded. */
+/** Each source has exactly one route, named after the source. A `matrix-push` route lists
+ * only `muse`: its body holds the pushkey and is not forwarded. */
 export const ROUTES: Readonly<Record<string, RouteConfig>> = {
   fumi: { mode: "one", targets: ["grok-a-inbox", "grok-b-inbox", "muse"] },
   matrix: { mode: "one", targets: ["muse"] },

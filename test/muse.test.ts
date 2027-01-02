@@ -6,15 +6,7 @@ import { parseGadget } from "../src/muse/device.ts";
 import { response } from "../src/muse/frames.ts";
 import { handshake } from "../src/muse/noise.ts";
 import { sendGadget } from "../src/muse/session.ts";
-import {
-  EVENT_ID,
-  matrixPush,
-  nextLease,
-  notification,
-  PUSHKEY,
-  ROOM_ID,
-  signedRequest,
-} from "./helpers.ts";
+import { EVENT_ID, matrixPush, nextLease, notification, PUSHKEY, ROOM_ID } from "./helpers.ts";
 import fixture from "./muse-peer.json" with { type: "json" };
 
 const relay = () => relayStub(env);
@@ -256,7 +248,7 @@ describe("Muse Gadget", () => {
 
   describe("fumi notifications", () => {
     const notify = async (id: string) =>
-      exports.default.fetch(await signedRequest(notification("mail_test-0001"), { id }));
+      exports.FumiNotification.notify(id, notification("mail_test-0001"));
     beforeEach(async () => {
       expect((await relay().setActive("fumi", "muse", nextLease())).ok).toBe(true);
     });
@@ -265,8 +257,8 @@ describe("Muse Gadget", () => {
       const { sent } = mockMuse();
       const log = vi.spyOn(console, "log").mockImplementation(() => {});
       const cryptoSpy = vi.spyOn(crypto.subtle, "encrypt");
-      expect((await notify("op_muse")).status).toBe(200);
-      expect((await notify("op_muse")).status).toBe(200);
+      expect(await notify("op_muse")).toBe(true);
+      expect(await notify("op_muse")).toBe(true);
       expect(sent).toHaveLength(5);
       const plaintext = cryptoSpy.mock.calls
         .map((call) => new TextDecoder().decode(call[2]))
@@ -278,16 +270,19 @@ describe("Muse Gadget", () => {
       expect((await route()).fire!.leftHour).toBe(6);
     });
 
-    it.each(["reject", "no-ack"] as const)("answers 503 and sends again after %s", async (mode) => {
-      expect(mockMuse(mode).sent).toHaveLength(0);
-      expect((await notify("op_again")).status).toBe(503);
-      vi.restoreAllMocks();
-      const { sent } = mockMuse();
-      expect((await notify("op_again")).status).toBe(200);
-      expect(sent).toHaveLength(5);
-    });
+    it.each(["reject", "no-ack"] as const)(
+      "returns false and sends again after %s",
+      async (mode) => {
+        expect(mockMuse(mode).sent).toHaveLength(0);
+        expect(await notify("op_again")).toBe(false);
+        vi.restoreAllMocks();
+        const { sent } = mockMuse();
+        expect(await notify("op_again")).toBe(true);
+        expect(sent).toHaveLength(5);
+      },
+    );
 
-    it("fails closed when a webhook without a message ID is routed to Muse", async () => {
+    it("fails closed when a notification without a message ID is routed to Muse", async () => {
       const { spy } = mockMuse();
       expect(await relay().forward("fumi", "op_no-id", new Uint8Array(), null)).toBe("retry");
       expect(spy).not.toHaveBeenCalled();

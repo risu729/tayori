@@ -1,6 +1,6 @@
 # tayori
 
-A signed webhook relay on Cloudflare Workers: verify, deduplicate and forward to
+A notification relay on Cloudflare Workers: check, deduplicate and forward to
 the active target. The name comes from _tayori_ (便り, a letter or news).
 
 The relay runs on Cloudflare Workers. An authenticated MCP client can also
