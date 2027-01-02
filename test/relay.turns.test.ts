@@ -6,7 +6,7 @@ import {
 } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LIMITS } from "../src/config.ts";
-import { handleIngress, handleMatrixPush } from "../src/ingress.ts";
+import { FumiNotification, handleIngress, handleMatrixPush } from "../src/ingress.ts";
 import { relayStub, type Outcome } from "../src/relay.ts";
 import {
   EVENT_ID,
@@ -136,4 +136,10 @@ it("finishes a delivery whose source has disconnected", async () => {
     // oxlint-disable-next-line no-await-in-loop -- As above.
     await waitOnExecutionContext(ctx);
   }
+  const ctx = createExecutionContext();
+  const waitUntil = vi.spyOn(ctx, "waitUntil");
+  const entrypoint = new FumiNotification(ctx, env);
+  expect(await entrypoint.notify("op_disconnected", notification())).toBe(true);
+  expect(waitUntil).toHaveBeenCalledOnce();
+  await waitOnExecutionContext(ctx);
 });

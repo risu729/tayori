@@ -191,8 +191,10 @@ describe("FumiNotification", () => {
       ["op_rpc-bad", JSON.stringify({ kind: "notification", messageId: "mail_x", pad })],
       ["", notification()],
       ["op rpc\n", notification()],
+      [123, notification()],
+      ["op_rpc-bad", [notification()]],
     ] as const)
-      expect(await notify(id, body), body.slice(0, 80)).toBe(false);
+      expect(await notify(id, body), String(body).slice(0, 80)).toBe(false);
     expect(calls).toHaveLength(0);
   });
 });

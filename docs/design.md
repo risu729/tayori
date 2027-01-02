@@ -228,7 +228,9 @@ it can call it:
 // cloudflare.config.ts of the caller
 TAYORI_NOTIFICATION: bindings.worker({ worker: "tayori", exportName: "FumiNotification" }),
 
-const forwarded: boolean = await env.TAYORI_NOTIFICATION.notify(webhookId, body);
+// The method of the binding. cf types the binding as a plain `Fetcher`, so the
+// caller declares this type itself.
+notify(webhookId: string, body: string): Promise<boolean>
 ```
 
 - `webhookId` is what `/in/fumi` takes as the `webhook-id` header: 1 to 256
@@ -247,7 +249,9 @@ const forwarded: boolean = await env.TAYORI_NOTIFICATION.notify(webhookId, body)
 
 It does not check which Worker calls, because it returns no secret
 ([handbook](https://github.com/risu729/handbook/blob/main/development/worker-callers.md)).
-A wrong call could wake the receiver with a message ID of the caller's choice.
+A wrong call could wake the receiver with a message ID of the caller's choice,
+add other fields to the body that a Grok target gets, or use up the ID of a real
+delivery, which is then not sent.
 
 `/in/fumi` and `SOURCE_FUMI_SECRET` stay until fumi uses the entrypoint.
 

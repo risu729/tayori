@@ -105,11 +105,11 @@ export async function handleIngress(
 export class FumiNotification extends WorkerEntrypoint<Env> {
   /** `body` is the JSON text that `/in/fumi` takes, and `webhookId` its `webhook-id`. True
    * once the delivery is forwarded; after false, the caller repeats the same call. */
-  async notify(webhookId: string, body: string): Promise<boolean> {
+  async notify(webhookId: unknown, body: unknown): Promise<boolean> {
     const source = "fumi";
-    const bytes = new TextEncoder().encode(body);
+    const bytes = new TextEncoder().encode(typeof body === "string" ? body : "");
     const messageId = bytes.length <= LIMITS.maxBodyBytes ? fumiMessageId(bytes) : null;
-    if (!messageId || !WEBHOOK_ID.test(webhookId)) {
+    if (!messageId || typeof webhookId !== "string" || !WEBHOOK_ID.test(webhookId)) {
       console.log(JSON.stringify({ event: "ingress", source, outcome: "invalid_notification" }));
       return false;
     }
