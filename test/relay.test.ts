@@ -154,6 +154,51 @@ describe("ingress verification", () => {
   });
 });
 
+describe("FumiNotification", () => {
+  const { notify } = exports.FumiNotification;
+
+  it("forwards the exact body unsigned, and once across both ways in", async () => {
+    await activate("grok-b-inbox");
+    const { calls } = mockTarget(() => new Response(null, { status: 200 }));
+    const body = notification();
+    expect(await notify("op_rpc-once", body)).toBe(true);
+    expect(await notify("op_rpc-once", body)).toBe(true);
+    const signed = await signedRequest(body, { id: "op_rpc-once" });
+    expect((await worker.fetch(signed)).status).toBe(200);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.body).toBe(body);
+    expect(calls[0]!.request.headers.get("webhook-id")).toBe("op_rpc-once");
+  });
+
+  it("returns false after a failed send, and the same call sends again", async () => {
+    await activate("grok-b-inbox");
+    let status = 500;
+    const { calls } = mockTarget(() => new Response(null, { status }));
+    expect(await notify("op_rpc-again", notification())).toBe(false);
+    status = 200;
+    expect(await notify("op_rpc-again", notification())).toBe(true);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("returns false without a send for another body, one over 64 KiB or a bad id", async () => {
+    await activate("grok-b-inbox");
+    const { calls } = mockTarget(() => new Response(null, { status: 200 }));
+    const pad = "あ".repeat(22 * 1024);
+    for (const [id, body] of [
+      ["op_rpc-bad", JSON.stringify({ kind: "owner", messageId: "mail_test-0001" })],
+      ["op_rpc-bad", JSON.stringify({ kind: "notification", messageId: "sent_test" })],
+      ["op_rpc-bad", "not json"],
+      ["op_rpc-bad", JSON.stringify({ kind: "notification", messageId: "mail_x", pad })],
+      ["", notification()],
+      ["op rpc\n", notification()],
+      [123, notification()],
+      ["op_rpc-bad", [notification()]],
+    ] as const)
+      expect(await notify(id, body), String(body).slice(0, 80)).toBe(false);
+    expect(calls).toHaveLength(0);
+  });
+});
+
 describe("Matrix push gateway", () => {
   const event = { event_id: EVENT_ID, room_id: ROOM_ID };
   const deliveries = () => {

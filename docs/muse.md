@@ -15,11 +15,12 @@ repository or forward handoff contents.
 
 ## fumi notifications
 
-fumi POSTs a signed notification to `/in/fumi`, as for any other target of that
-route ([request path](design.md#request-path)). The Relay sends Muse a fixed
-text with only the notification's `messageId`, such as `mail_…` or `sms_…`. Muse
-reads the message through fumi's own MCP tools, handles only that one, and does
-nothing when its state in fumi is already `kept` or `done`. That check also
+fumi POSTs a signed notification to `/in/fumi`, or calls
+[`FumiNotification`](design.md#notifications-over-a-service-binding), as for any
+other target of that route. The Relay sends Muse a fixed text with only the
+notification's `messageId`, such as `mail_…` or `sms_…`. Muse reads the message
+through fumi's own MCP tools, handles only that one, and does nothing when its
+state in fumi is already `kept` or `done`. That check also
 absorbs a resend after an ambiguous exchange. The `to-muse` limits do not count
 these.
 

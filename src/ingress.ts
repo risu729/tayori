@@ -1,6 +1,7 @@
+import { WorkerEntrypoint } from "cloudflare:workers";
 import { LIMITS, SOURCES, lookup } from "./config.ts";
 import { fumiNotification, matrixNotification } from "./muse/messages.ts";
-import { decodeSigningSecret, verifyStandardWebhook } from "./standard-webhooks.ts";
+import { WEBHOOK_ID, decodeSigningSecret, verifyStandardWebhook } from "./standard-webhooks.ts";
 import { HttpError } from "./access.ts";
 import { relayStub } from "./relay.ts";
 
@@ -97,6 +98,23 @@ export async function handleIngress(
   return (await deliver(env, ctx, source, webhookId, body, museText))
     ? Response.json({ status: "forwarded" })
     : unavailable();
+}
+
+/** fumi's notifications over a Service Binding: `/in/fumi` without the signature, which only
+ * the Internet needs. Any Worker of the account can call it (docs/design.md). */
+export class FumiNotification extends WorkerEntrypoint<Env> {
+  /** `body` is the JSON text that `/in/fumi` takes, and `webhookId` its `webhook-id`. True
+   * once the delivery is forwarded; after false, the caller repeats the same call. */
+  async notify(webhookId: unknown, body: unknown): Promise<boolean> {
+    const source = "fumi";
+    const bytes = new TextEncoder().encode(typeof body === "string" ? body : "");
+    const messageId = bytes.length <= LIMITS.maxBodyBytes ? fumiMessageId(bytes) : null;
+    if (!messageId || typeof webhookId !== "string" || !WEBHOOK_ID.test(webhookId)) {
+      console.log(JSON.stringify({ event: "ingress", source, outcome: "invalid_notification" }));
+      return false;
+    }
+    return deliver(this.env, this.ctx, source, webhookId, bytes, fumiNotification(messageId));
+  }
 }
 
 /** Whether `pushkey` has the configured SHA-256. */

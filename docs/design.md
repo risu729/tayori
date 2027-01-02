@@ -60,6 +60,11 @@ for which receivers have been verified in production.
   is fine"). The first chats are Slack's, bridged as in nebus
   [ADR 0004](https://github.com/risu729/nebus/blob/main/docs/adr/0004-slack-through-matrix.md).
   LINE and LinkedIn wait for the owner's approval.
+- fumi's notifications need no signature over a Service Binding (owner,
+  2027-01-01 17:53 UTC, approving
+  [fumi#814](https://github.com/risu729/fumi/issues/814)). They get
+  [an entrypoint of their own](#notifications-over-a-service-binding), because
+  `/in/fumi` also answers on the Internet.
 
 ## Words used here
 
@@ -212,6 +217,43 @@ nothing has set their state in fumi.
 Each forward is logged with the source, the target, the status, a reason and the
 age of `setAt`. Logs never contain headers, URL paths, secrets or message text.
 Deduplication rows are kept for 7 days.
+
+## Notifications over a Service Binding
+
+The entrypoint `FumiNotification` takes fumi's notifications without a
+signature. It has no hostname, so only a Worker of the same account that binds
+it can call it:
+
+```ts
+// cloudflare.config.ts of the caller
+TAYORI_NOTIFICATION: bindings.worker({ worker: "tayori", exportName: "FumiNotification" }),
+
+// The method of the binding. cf types the binding as a plain `Fetcher`, so the
+// caller declares this type itself.
+notify(webhookId: string, body: string): Promise<boolean>
+```
+
+- `webhookId` is what `/in/fumi` takes as the `webhook-id` header: 1 to 256
+  characters of `A-Z`, `a-z`, `0-9`, `_`, `.`, `:` and `-`.
+- `body` is the JSON text that `/in/fumi` takes, with the same limit of 64 KiB
+  and the same check of `kind` and `messageId`.
+- It deduplicates and forwards as in the [request path](#request-path), as the
+  same source `fumi`. A delivery that arrives both here and at `/in/fumi` is
+  therefore sent once.
+- It returns `true` when the delivery is `forwarded`, also by an earlier call.
+  Otherwise it returns `false`, and the caller repeats the same call later. An
+  ID or a body that fails the check also gets `false`, which no retry changes;
+  the log then says `invalid_notification`.
+- The send goes on under `ctx.waitUntil` when the caller stops waiting, as for
+  `/in/fumi`.
+
+It does not check which Worker calls, because it returns no secret
+([handbook](https://github.com/risu729/handbook/blob/main/development/worker-callers.md)).
+A wrong call could wake the receiver with a message ID of the caller's choice,
+add other fields to the body that a Grok target gets, or use up the ID of a real
+delivery, which is then not sent.
+
+`/in/fumi` and `SOURCE_FUMI_SECRET` stay until fumi uses the entrypoint.
 
 ## Matrix notifications
 
