@@ -13,7 +13,7 @@ import { API_HOST, parseGadget, type Gadget } from "./muse/device.ts";
 import { handoffWake } from "./muse/messages.ts";
 import { sendGadget } from "./muse/session.ts";
 
-/** What the source is told: 200 for `forwarded`, 503 (retry) for anything else. `busy`:
+/** What the source is told: success for `forwarded`, a failure to retry for anything else. `busy`:
  * nothing was sent or recorded, because Muse is taking another message. */
 export type DeliveryResult = "forwarded" | "retry" | "busy";
 
@@ -378,7 +378,7 @@ export class Relay extends DurableObject<Env> {
       try {
         this.record(source, webhookId, target, outcome, Date.now());
       } catch {
-        // A forwarded delivery still answers 200 when saving the record fails.
+        // A forwarded delivery is still a success when saving the record fails.
       }
     } finally {
       if ("gadget" in resolved) this.nextMuseTurn();

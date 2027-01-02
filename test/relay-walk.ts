@@ -30,7 +30,7 @@ export type Ending =
   | "refused-save-fails"
   /** The receiver answered 401, which clears the record too. */
   | "rejected"
-  /** A 500, after which the receiver may have run: only a webhook is sent again. */
+  /** A 500, after which the receiver may have run: only a notification is sent again. */
   | "error"
   /** The Relay's own timeout, or a connection lost after the request left. */
   | "timeout"
@@ -247,7 +247,7 @@ export class World {
         broken.push(`sent to ${this.startedAt} while ${target} is active`);
       if (target === "muse" && this.pending.some((other) => other.send.target === "muse"))
         broken.push("two Muse exchanges at once");
-      // A webhook's resend replaces the send that may not have arrived.
+      // A notification's resend replaces the send that may not have arrived.
       if (!limit) this.sends = this.sends.filter((other) => !earlier.includes(other));
       this.sends.push(send);
       this.pending.push({ send, settle: this.started, answer });

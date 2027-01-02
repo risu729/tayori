@@ -145,7 +145,8 @@ Deployed configuration, changed only through a reviewed PR:
   `ALLOWED_PRINCIPALS` is a JSON array such as `["user:<sub>"]`.
 
 - Every secret is optional at deploy. Until one is set, the part that needs it
-  answers 503 and nothing is forwarded.
+  answers a failure (`false` from `FumiNotification`, else 503) and nothing is
+  forwarded.
 
 - Runtime state lives only in a Durable Object, for example:
 
@@ -154,7 +155,7 @@ Deployed configuration, changed only through a reviewed PR:
   ```
 
 - A deploy never changes the active target. A `one` route with no active target
-  answers 503, so the source retries. A `one` route that lists exactly one
+  answers a failure, so the source retries. A `one` route that lists exactly one
   target uses it without an active-target row.
 
 ## Request path

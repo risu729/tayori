@@ -1,4 +1,4 @@
-// Secrets are optional at deploy: the relay fails closed (503) until the owner
+// Secrets are optional at deploy: the relay fails closed until the owner
 // sets them, so a deploy never depends on a credential being present.
 declare global {
   namespace Cloudflare {

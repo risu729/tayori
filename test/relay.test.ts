@@ -245,7 +245,7 @@ describe("forwarding", () => {
       const { calls } = mockTarget(() => responses.shift()!);
       const id = `op_retry-${status}`;
       expect(await notify(id, notification())).toBe(false);
-      // `fire` records a 408 or 5xx as `unknown`; a webhook keeps the status.
+      // `fire` records a 408 or 5xx as `unknown`; a notification keeps the status.
       const route = (await relay().getRoutes()).find((r) => r.source === "fumi")!;
       expect(route.targets[0]).toMatchObject({ lastStatus: String(status) });
       expect(await notify(id, notification())).toBe(true);
@@ -291,7 +291,7 @@ describe("forwarding", () => {
     expect(calls).toHaveLength(2);
   });
 
-  it("resends a webhook after a network error", async () => {
+  it("resends a notification after a network error", async () => {
     await activate("grok-a-inbox");
     let first = true;
     const { calls } = mockTarget(() => {
@@ -535,7 +535,7 @@ describe("fire", () => {
     });
   });
 
-  it("refuses webhook sources, unknown sources and ids that are not handoff ids", async () => {
+  it("refuses other kinds of sources, unknown sources and ids that are not handoff ids", async () => {
     const { calls } = mockTarget(() => new Response(null, { status: 200 }));
     expect(await relay().fire("fumi", "desk-20261128-002")).toEqual({ error: "unknown_source" });
     expect(await relay().fire("other", "desk-20261128-002")).toEqual({ error: "unknown_source" });

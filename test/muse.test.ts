@@ -282,7 +282,7 @@ describe("Muse Gadget", () => {
       },
     );
 
-    it("fails closed when a webhook without a message ID is routed to Muse", async () => {
+    it("fails closed when a notification without a message ID is routed to Muse", async () => {
       const { spy } = mockMuse();
       expect(await relay().forward("fumi", "op_no-id", new Uint8Array(), null)).toBe("retry");
       expect(spy).not.toHaveBeenCalled();
