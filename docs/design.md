@@ -1,10 +1,10 @@
 # Design
 
-Tayori is a signed webhook relay on Cloudflare Workers. A source POSTs a signed
-delivery, a Matrix server POSTs a push notification, or an agent fires an `mcp`
-source through MCP; the relay verifies it, deduplicates it and forwards it to
-the target that is active for that source's route. The name comes from _tayori_
-(便り, a letter or news).
+Tayori is a notification relay on Cloudflare Workers. fumi calls it over a
+Service Binding, a Matrix server POSTs a push notification, or an agent fires an
+`mcp` source through MCP; the relay checks it, deduplicates it and forwards it
+to the target that is active for that source's route. The name comes from
+_tayori_ (便り, a letter or news).
 
 The Relay Durable Object and the MCP tools run on `tayori.takuk.me`.
 Cloudflare Access protects the MCP endpoint. See [the roadmap](roadmap.md)
@@ -40,7 +40,7 @@ for which receivers have been verified in production.
   the owner's estimate, not measured fire demand: on 2026-11-24 Claude wrote 30
   handoffs in techo, all `[fyi]`, and senders fire only for urgent ones.
 - fumi notifies new SMS from the owner's phone through the same rules,
-  classifier and webhook as mail, so `/in/fumi` also accepts an `sms_`
+  classifier and webhook as mail, so tayori also accepts an `sms_`
   messageId; the body is otherwise the same notification (owner, 2026-12-10
   13:55 UTC: "smsも同様に…基本 メールと同字扱いでよい", "SMS the same way; treat
   it basically like mail"; fumi
@@ -62,17 +62,21 @@ for which receivers have been verified in production.
   LINE and LinkedIn wait for the owner's approval.
 - fumi's notifications need no signature over a Service Binding (owner,
   2027-01-01 17:53 UTC, approving
-  [fumi#814](https://github.com/risu729/fumi/issues/814)). They get
-  [an entrypoint of their own](#notifications-over-a-service-binding), because
-  `/in/fumi` also answers on the Internet.
+  [fumi#814](https://github.com/risu729/fumi/issues/814)). They go to
+  [an entrypoint of their own](#notifications-over-a-service-binding). fumi has
+  called it since 2027-01-02 06:22 UTC
+  ([fumi#921](https://github.com/risu729/fumi/pull/921)), so `/in/fumi`, which
+  took signed POSTs from the Internet too, and its check of Standard Webhooks
+  signatures are removed. A new sender on the Internet needs its own
+  authentication.
 
 ## Words used here
 
-- **Source**: a sender. A `webhook` source POSTs into `/in/<source>`, for
-  example `fumi`; a `matrix-push` source is a Matrix server that POSTs below
-  `/in/<source>`, for example `matrix`; an `mcp` source is fired through the MCP
-  tool `fire`, for example `to-claude`. Each source has exactly one route, named
-  after the source.
+- **Source**: a sender. A `service-binding` source is a Worker of the same
+  account that calls an entrypoint, for example `fumi`; a `matrix-push` source
+  is a Matrix server that POSTs below `/in/<source>`, for example `matrix`; an
+  `mcp` source is fired through the MCP tool `fire`, for example `to-claude`.
+  Each source has exactly one route, named after the source.
 - **Target**: the receiver of a delivery, such as `grok-b-inbox` or a paired
   gadget.
 - **Route**: which targets a source's deliveries go to, and how. The first build
@@ -86,7 +90,7 @@ Deployed configuration, changed only through a reviewed PR:
 ```jsonc
 {
   "sources": {
-    "fumi": { "kind": "webhook", "secret": "SOURCE_FUMI_SECRET", "bodyCheck": "fumi-notification" },
+    "fumi": { "kind": "service-binding" },
     "matrix": { "kind": "matrix-push", "pushkeyHash": "SOURCE_MATRIX_PUSHKEY_SHA256" },
     "to-claude": { "kind": "mcp", "payload": "handoff-id", "limit": { "perHour": 12, "perDay": 50 } },
     "to-grok": { "kind": "mcp", "payload": "handoff-id", "limit": { "perHour": 6, "perDay": 30 } },
@@ -127,8 +131,6 @@ Deployed configuration, changed only through a reviewed PR:
   fires that routine (owner, 2026-11-28 07:36 UTC). A `claude-routine` target
   must use host `api.anthropic.com` with no port or query and that path.
 
-- `SOURCE_FUMI_SECRET` is the Standard Webhooks secret that fumi signs with.
-
 - `SOURCE_MATRIX_PUSHKEY_SHA256` is the SHA-256 of the Matrix pusher's `pushkey`
   in hex. The pushkey is 64 random characters and exists only in nebus's
   encrypted Secret, so the hash may be public. It is therefore not a secret but
@@ -157,24 +159,22 @@ Deployed configuration, changed only through a reviewed PR:
 
 ## Request path
 
-`POST https://tayori.takuk.me/in/<source>`:
+A notification arrives
+[over a Service Binding](#notifications-over-a-service-binding) or
+[from a Matrix server](#matrix-notifications). Both ways then work the same.
+"Success" is `true` over the Service Binding and 200 for the Matrix server;
+"failure" is `false` and 503.
 
-1. **Verify.**
-   - The body is at most 64 KiB.
-   - The Standard Webhooks signature checks out with the source's secret, and
-     the timestamp is within 300 s.
-   - For `fumi`, the body also has `kind: "notification"` and a `messageId`
-     matching `^(?:mail|sms)_[a-zA-Z0-9-]{1,128}$`: a `mail_` ID for mail, an
-     `sms_` ID for an SMS from the owner's phone (see Decisions). Other sources
-     get only the size and signature checks.
+1. **Check** the notification as described for its way in. The body is at most
+   64 KiB.
 2. **Deduplicate** on (`source`, `webhook-id`):
-   - if it is `forwarded`, return 200;
-   - if it is `sending` and still inside its 60 s lock, return 503;
+   - if it is `forwarded`, answer success;
+   - if it is `sending` and still inside its 60 s lock, answer failure;
    - if Muse is the target and is taking another message, wait up to 12 s in
-     order of arrival and check again, then return 503;
+     order of arrival and check again, then answer failure;
    - otherwise continue.
 3. **Forward inside the Durable Object.** The Worker calls it within
-   `ctx.waitUntil`, so a source that disconnects at 5 s cannot lose the record.
+   `ctx.waitUntil`, so a source that stops waiting cannot lose the record.
    - It takes the route's active target. If there is none, it answers
      `unavailable`.
    - It marks the delivery `sending`, with that target.
@@ -197,16 +197,16 @@ Deployed configuration, changed only through a reviewed PR:
      that the receiver absorbs.
    - Muse: a chat receipt is `forwarded`, a failure before the text is sent or
      an explicit rejection clears the record, and anything ambiguous after it is
-     `unknown`. As for any webhook, the next attempt resends after both.
-5. **Answer the source.** Return 200 when the delivery is `forwarded`.
-   Otherwise, including when the Relay itself fails, return 503. If saving a
+     `unknown`. As for an HTTP target, the next attempt resends after both.
+5. **Answer the source.** Answer success when the delivery is `forwarded`, and
+   failure otherwise, including when the Relay itself fails. If saving a
    `forwarded` record fails, the source may see an error and resend; the
    receiver absorbs the duplicate.
 
-The time budget of an HTTP target is 3 s plus about 0.3 s, under fumi's 5 s
-webhook timeout. A Muse exchange can take longer. fumi then counts a failed
+The time budget of an HTTP target is 3 s plus about 0.3 s, under the 5 s that
+fumi waits. A Muse exchange can take longer. fumi then counts a failed
 attempt, but the exchange goes on under `ctx.waitUntil`. If it ends `forwarded`,
-fumi's next attempt gets 200 from the saved record without a second send. A
+fumi's next attempt gets `true` from the saved record without a second send. A
 notification that arrives while an exchange runs waits up to 12 s for its turn
 and otherwise for fumi's next attempt. An exchange took 0.5 to 3.3 s in the 35
 fumi notifications forwarded on 2027-01-01 by 15:27 UTC, so a wait this long is
@@ -220,9 +220,8 @@ Deduplication rows are kept for 7 days.
 
 ## Notifications over a Service Binding
 
-The entrypoint `FumiNotification` takes fumi's notifications without a
-signature. It has no hostname, so only a Worker of the same account that binds
-it can call it:
+The entrypoint `FumiNotification` takes fumi's notifications. It has no
+hostname, so only a Worker of the same account that binds it can call it:
 
 ```ts
 // cloudflare.config.ts of the caller
@@ -233,27 +232,24 @@ TAYORI_NOTIFICATION: bindings.worker({ worker: "tayori", exportName: "FumiNotifi
 notify(webhookId: string, body: string): Promise<boolean>
 ```
 
-- `webhookId` is what `/in/fumi` takes as the `webhook-id` header: 1 to 256
+- `webhookId` is the same for every attempt of one notification: 1 to 256
   characters of `A-Z`, `a-z`, `0-9`, `_`, `.`, `:` and `-`.
-- `body` is the JSON text that `/in/fumi` takes, with the same limit of 64 KiB
-  and the same check of `kind` and `messageId`.
+- `body` is JSON text with `kind: "notification"` and a `messageId` matching
+  `^(?:mail|sms)_[a-zA-Z0-9-]{1,128}$`: a `mail_` ID for mail, an `sms_` ID for
+  an SMS from the owner's phone (see Decisions).
 - It deduplicates and forwards as in the [request path](#request-path), as the
-  same source `fumi`. A delivery that arrives both here and at `/in/fumi` is
-  therefore sent once.
+  source `fumi`.
 - It returns `true` when the delivery is `forwarded`, also by an earlier call.
   Otherwise it returns `false`, and the caller repeats the same call later. An
   ID or a body that fails the check also gets `false`, which no retry changes;
   the log then says `invalid_notification`.
-- The send goes on under `ctx.waitUntil` when the caller stops waiting, as for
-  `/in/fumi`.
+- The send goes on under `ctx.waitUntil` when the caller stops waiting.
 
 It does not check which Worker calls, because it returns no secret
 ([handbook](https://github.com/risu729/handbook/blob/main/development/worker-callers.md)).
 A wrong call could wake the receiver with a message ID of the caller's choice,
 add other fields to the body that a Grok target gets, or use up the ID of a real
 delivery, which is then not sent.
-
-`/in/fumi` and `SOURCE_FUMI_SECRET` stay until fumi uses the entrypoint.
 
 ## Matrix notifications
 
@@ -322,7 +318,7 @@ matching `^[a-z0-9][a-z0-9-]{0,31}-[0-9]{8}-[0-9]{3,4}$`, such as
 `claude-20261128-001`; no other input is accepted.
 
 1. **Check.** The source must be a configured `mcp` source; `/in/<source>`
-   answers 404 for one, and `fire` answers `unknown_source` for a `webhook`
+   answers 404 for one, and `fire` answers `unknown_source` for any other
    source.
 2. **Deduplicate** on (`source`, `mcp_<handoffId>`) in the same table:
    - `forwarded`: answer `already_forwarded` with the first send time;
@@ -354,11 +350,12 @@ matching `^[a-z0-9][a-z0-9-]{0,31}-[0-9]{8}-[0-9]{3,4}$`, such as
      `muse`), else 3 s.
 5. **Answer.** `forwarded`, or `unknown` for a send without a response or a
    failed call into the Relay (it may have sent already), or `unavailable` for
-   any cleared outcome. HTTP responses are classified as for `/in/`, except that
-   a 5xx or 408 is `unknown`: a 524, for example, can follow a request that the
-   receiver acted on, and a send that may have arrived is never repeated (owner,
-   2026-12-24 09:29 UTC). A Muse exchange that fails before the chat message is
-   sent is `cleared`; an ambiguous one after that is `unknown`.
+   any cleared outcome. HTTP responses are classified as in the
+   [request path](#request-path), except that a 5xx or 408 is `unknown`: a 524,
+   for example, can follow a request that the receiver acted on, and a send that
+   may have arrived is never repeated (owner, 2026-12-24 09:29 UTC). A Muse
+   exchange that fails before the chat message is sent is `cleared`; an
+   ambiguous one after that is `unknown`.
 
 Each fire is logged with the principal, user agent, source, handoff id and
 outcome, never headers, URL paths, keys or message text.
@@ -407,9 +404,8 @@ of a separate MCP host):
 - An Access app covers the whole host, so **`/mcp`** is owner-only. The Worker
   also checks the Access JWT itself, as fumi does: issuer, audience,
   `type: "app"`, RS256 and the principal allowlist.
-- A more specific Access app bypasses **`/in/*`**, which is checked by
-  signature, or by pushkey for a Matrix server, instead. No other Access app may
-  cover it.
+- A more specific Access app bypasses **`/in/*`**, where a Matrix server
+  is checked by pushkey instead. No other Access app may cover it.
 
 Every other host or path returns 404. `workers.dev` and preview URLs are off.
 
@@ -440,8 +436,8 @@ the 7 days, and `set_active` calls with older, equal and newer leases. After
 each event it checks what the sender and the receiver see:
 
 - A handoff id is sent at most once in 7 days unless the target refused it. A
-  webhook is not sent again for 7 days after a 200, unless saving that record
-  failed.
+  notification is not sent again for 7 days after a success, unless saving that
+  record failed.
 - No id has two sends at once, and Muse has one exchange at a time.
 - A call is refused only for a reason this page gives, and never sends over a
   limit. The sends left that `get_routes` reports are exact.
@@ -450,10 +446,9 @@ each event it checks what the sender and the receiver see:
 It assumes that a send ends inside its 60 s lock, which a separate test checks
 for every target's timeout. The wait for Muse's turn only calls the walked code
 again, and [`test/relay.turns.test.ts`](../test/relay.turns.test.ts) covers it.
-The walk does not cover signatures, bodies and headers,
-the Muse exchange itself, a target without a secret, or an `mcp` receiver that
-acts on a request it answered with a 3xx or a 4xx other than 408; the example
-tests cover all but the last.
+The walk does not cover bodies and headers, the Muse exchange itself, a target
+without a secret, or an `mcp` receiver that acts on a request it answered with a
+3xx or a 4xx other than 408; the example tests cover all but the last.
 
 When you change the Relay's states, add the new event or ending to the walk, and
 break the new rule in the code once to see the walk fail.
@@ -482,9 +477,8 @@ the API keeps the `cf_cli` source, so later deploys are unaffected.
 ### Worker secrets
 
 The secrets of the GitHub `production` environment are the source of truth for
-`SOURCE_FUMI_SECRET` and every `TARGET_*` secret (owner, 2026-12-25 03:16 UTC).
-Each deploy writes them to the Worker and so replaces a value changed there. To
-change one,
+every `TARGET_*` secret (owner, 2026-12-25 03:16 UTC). Each deploy writes them
+to the Worker and so replaces a value changed there. To change one,
 [set it in GitHub](https://github.com/risu729/tayori/settings/environments) and
 run the
 [CI workflow](https://github.com/risu729/tayori/actions/workflows/ci.yml) on

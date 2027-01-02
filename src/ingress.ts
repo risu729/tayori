@@ -1,7 +1,6 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { LIMITS, SOURCES, lookup } from "./config.ts";
 import { fumiNotification, matrixNotification } from "./muse/messages.ts";
-import { WEBHOOK_ID, decodeSigningSecret, verifyStandardWebhook } from "./standard-webhooks.ts";
 import { HttpError } from "./access.ts";
 import { relayStub } from "./relay.ts";
 
@@ -73,38 +72,13 @@ async function deliver(
 
 const unavailable = () => Response.json({ error: { code: "unavailable" } }, { status: 503 });
 
-/** `POST /in/<source>`: verify, then deduplicate and forward inside the Relay. */
-export async function handleIngress(
-  request: Request,
-  env: Env,
-  ctx: ExecutionContext,
-  source: string,
-): Promise<Response> {
-  const config = lookup(SOURCES, source);
-  // An `mcp` source is fired only through MCP, and a Matrix server has its own path.
-  if (!config || config.kind !== "webhook") throw new HttpError(404, "not_found");
-  if (request.method !== "POST") throw new HttpError(405, "method_not_allowed");
-  const body = await readLimited(request, LIMITS.maxBodyBytes);
-  const secret = decodeSigningSecret(env[config.secret]);
-  if (!secret) {
-    console.log(JSON.stringify({ event: "ingress", source, outcome: "source_not_configured" }));
-    throw new HttpError(503, "unavailable");
-  }
-  const webhookId = await verifyStandardWebhook(secret, request.headers, body, Date.now());
-  if (!webhookId) throw new HttpError(401, "invalid_signature");
-  const messageId = config.bodyCheck === "fumi-notification" ? fumiMessageId(body) : null;
-  if (config.bodyCheck && !messageId) throw new HttpError(400, "invalid_body");
-  const museText = messageId ? fumiNotification(messageId) : null;
-  return (await deliver(env, ctx, source, webhookId, body, museText))
-    ? Response.json({ status: "forwarded" })
-    : unavailable();
-}
+const WEBHOOK_ID = /^[A-Za-z0-9_.:-]{1,256}$/;
 
-/** fumi's notifications over a Service Binding: `/in/fumi` without the signature, which only
- * the Internet needs. Any Worker of the account can call it (docs/design.md). */
+/** fumi's notifications over a Service Binding, unsigned: any Worker of the account can call
+ * it (docs/design.md). */
 export class FumiNotification extends WorkerEntrypoint<Env> {
-  /** `body` is the JSON text that `/in/fumi` takes, and `webhookId` its `webhook-id`. True
-   * once the delivery is forwarded; after false, the caller repeats the same call. */
+  /** `body` is the JSON text of one notification, and `webhookId` is the same for each try of
+   * it. True once it is forwarded; after false, the caller repeats the same call. */
   async notify(webhookId: unknown, body: unknown): Promise<boolean> {
     const source = "fumi";
     const bytes = new TextEncoder().encode(typeof body === "string" ? body : "");

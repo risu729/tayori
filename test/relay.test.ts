@@ -1,8 +1,7 @@
 // oxlint-disable no-await-in-loop -- Each request depends on the Relay state the previous one left.
 import { env, exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createExecutionContext, runInDurableObject } from "cloudflare:test";
-import { handleIngress } from "../src/ingress.ts";
+import { runInDurableObject } from "cloudflare:test";
 import { LIMITS, ROUTES, SOURCES, TARGETS } from "../src/config.ts";
 import { classifyResponse, Relay, relayStub } from "../src/relay.ts";
 import {
@@ -13,10 +12,10 @@ import {
   notification,
   PUSHKEY,
   ROOM_ID,
-  signedRequest,
 } from "./helpers.ts";
 
 const worker = exports.default;
+const { notify } = exports.FumiNotification;
 const relay = () => relayStub(env);
 
 function mcpLimit(source: string) {
@@ -65,109 +64,49 @@ describe("routing", () => {
       "https://tayori.takuk.me/",
       "https://tayori.takuk.me/in/",
       "https://tayori.takuk.me/mcp/extra",
-      "https://tayori.takuk.me/in/fumi/extra",
-      "https://tayori.takuk.me:8443/in/fumi",
+      "https://tayori.takuk.me/in/fumi",
       "https://tayori.takuk.me/in/unknown",
       "https://tayori.takuk.me/in/to-claude",
       "https://tayori.takuk.me/in/to-muse",
       "https://tayori.takuk.me/in/matrix",
-      "https://tayori.takuk.me/in/matrix/_matrix/push/v1/notify/",
+      MATRIX_URL.replace(".me/", ".me:8443/"),
+      MATRIX_URL.replace("tayori.takuk.me", "tayori.example.workers.dev"),
+      MATRIX_URL.replace("https:", "http:"),
+      `${MATRIX_URL}/`,
       "https://tayori.takuk.me/in/matrix/_matrix/push/v1/other",
       "https://tayori.takuk.me/in/fumi/_matrix/push/v1/notify",
       "https://tayori.takuk.me/in/unknown/_matrix/push/v1/notify",
-      "https://tayori.example.workers.dev/in/fumi",
-      "http://tayori.takuk.me/in/fumi",
       "https://tayori-mcp.takuk.me/mcp",
     ]) {
       const response = await worker.fetch(new Request(url, { method: "POST" }));
       expect(response.status, url).toBe(404);
       expect(response.headers.get("cache-control")).toBe("no-store");
     }
-    expect((await worker.fetch(new Request("https://tayori.takuk.me/in/fumi"))).status).toBe(405);
     expect((await worker.fetch(new Request(MATRIX_URL))).status).toBe(405);
   });
 });
 
 describe("no active target", () => {
   // Runs before any test in this file sets a target.
-  it("answers 503 without sending", async () => {
+  it("returns false without sending", async () => {
     const { calls } = mockTarget(() => new Response(null, { status: 200 }));
-    expect((await worker.fetch(await signedRequest(notification()))).status).toBe(503);
+    expect(await notify("op_no-target", notification())).toBe(false);
     expect(calls).toHaveLength(0);
     expect((await relay().getRoutes())[0]).toMatchObject({ active: null, setAt: null });
   });
 });
 
-describe("ingress verification", () => {
-  it("rejects a bad signature, an old timestamp, a wrong secret and a missing header", async () => {
-    const good = await signedRequest(notification());
-    const tampered = new Request(good, { body: notification("mail_other") });
-    expect((await worker.fetch(tampered)).status).toBe(401);
-    const old = await signedRequest(notification(), {
-      timestamp: Math.floor(Date.now() / 1000) - 301,
-    });
-    expect((await worker.fetch(old)).status).toBe(401);
-    const otherSecret = `whsec_${btoa(String.fromCharCode(...new Uint8Array(32).fill(7)))}`;
-    expect(
-      (await worker.fetch(await signedRequest(notification(), { secret: otherSecret }))).status,
-    ).toBe(401);
-    const unsigned = new Request(good);
-    unsigned.headers.delete("webhook-signature");
-    expect((await worker.fetch(unsigned)).status).toBe(401);
-  });
-
-  it("rejects a body over 64 KiB before forwarding", async () => {
-    const { calls } = mockTarget(() => new Response(null, { status: 200 }));
-    const big = JSON.stringify({
-      kind: "notification",
-      messageId: "mail_x",
-      pad: "a".repeat(65 * 1024),
-    });
-    expect((await worker.fetch(await signedRequest(big))).status).toBe(413);
-    expect(calls).toHaveLength(0);
-  });
-
+describe("FumiNotification", () => {
   it("accepts a fumi notification for an SMS", async () => {
     await activate("grok-b-inbox");
     const { calls } = mockTarget(() => new Response("ok", { status: 200 }));
     const body = notification("sms_00000000-0000-4000-8000-000000000000");
-    expect((await worker.fetch(await signedRequest(body, { id: "op_sms-once" }))).status).toBe(200);
+    expect(await notify("op_sms-once", body)).toBe(true);
     expect(calls).toHaveLength(1);
     expect(calls[0]!.request.url).toBe(
       "https://grok-b.example.invalid/automations/webhook/synthetic-b",
     );
     expect(calls[0]!.body).toBe(body);
-  });
-
-  it("requires fumi bodies to be a notification with a mail_ or sms_ messageId", async () => {
-    const { calls } = mockTarget(() => new Response(null, { status: 200 }));
-    for (const body of [
-      JSON.stringify({ kind: "owner", messageId: "mail_test-0001" }),
-      JSON.stringify({ kind: "notification", messageId: "sent_test" }),
-      JSON.stringify({ kind: "notification", messageId: "smsx_test" }),
-      JSON.stringify({ kind: "notification" }),
-      "not json",
-    ]) {
-      expect((await worker.fetch(await signedRequest(body))).status, body).toBe(400);
-    }
-    expect(calls).toHaveLength(0);
-  });
-});
-
-describe("FumiNotification", () => {
-  const { notify } = exports.FumiNotification;
-
-  it("forwards the exact body unsigned, and once across both ways in", async () => {
-    await activate("grok-b-inbox");
-    const { calls } = mockTarget(() => new Response(null, { status: 200 }));
-    const body = notification();
-    expect(await notify("op_rpc-once", body)).toBe(true);
-    expect(await notify("op_rpc-once", body)).toBe(true);
-    const signed = await signedRequest(body, { id: "op_rpc-once" });
-    expect((await worker.fetch(signed)).status).toBe(200);
-    expect(calls).toHaveLength(1);
-    expect(calls[0]!.body).toBe(body);
-    expect(calls[0]!.request.headers.get("webhook-id")).toBe("op_rpc-once");
   });
 
   it("returns false after a failed send, and the same call sends again", async () => {
@@ -187,6 +126,8 @@ describe("FumiNotification", () => {
     for (const [id, body] of [
       ["op_rpc-bad", JSON.stringify({ kind: "owner", messageId: "mail_test-0001" })],
       ["op_rpc-bad", JSON.stringify({ kind: "notification", messageId: "sent_test" })],
+      ["op_rpc-bad", JSON.stringify({ kind: "notification", messageId: "smsx_test" })],
+      ["op_rpc-bad", JSON.stringify({ kind: "notification" })],
       ["op_rpc-bad", "not json"],
       ["op_rpc-bad", JSON.stringify({ kind: "notification", messageId: "mail_x", pad })],
       ["", notification()],
@@ -284,9 +225,7 @@ describe("forwarding", () => {
     await activate("grok-b-inbox");
     const { calls } = mockTarget(() => new Response("ok", { status: 200 }));
     const body = notification();
-    const request = await signedRequest(body, { id: "op_forward-once" });
-    const first = await worker.fetch(request.clone());
-    expect(first.status).toBe(200);
+    expect(await notify("op_forward-once", body)).toBe(true);
     expect(calls).toHaveLength(1);
     const sent = calls[0]!.request;
     expect(sent.url).toBe("https://grok-b.example.invalid/automations/webhook/synthetic-b");
@@ -294,10 +233,8 @@ describe("forwarding", () => {
     expect(sent.redirect).toBe("manual");
     expect(sent.headers.get("authorization")).toBe("Bearer synthetic-key-b");
     expect(sent.headers.get("webhook-id")).toBe("op_forward-once");
-    expect(sent.headers.get("webhook-signature")).toBeNull();
     expect(calls[0]!.body).toBe(body);
-    const again = await worker.fetch(await signedRequest(body, { id: "op_forward-once" }));
-    expect(again.status).toBe(200);
+    expect(await notify("op_forward-once", body)).toBe(true);
     expect(calls).toHaveLength(1);
   });
 
@@ -307,11 +244,11 @@ describe("forwarding", () => {
       const responses = [new Response(null, { status }), new Response(null, { status: 202 })];
       const { calls } = mockTarget(() => responses.shift()!);
       const id = `op_retry-${status}`;
-      expect((await worker.fetch(await signedRequest(notification(), { id }))).status).toBe(503);
+      expect(await notify(id, notification())).toBe(false);
       // `fire` records a 408 or 5xx as `unknown`; a webhook keeps the status.
       const route = (await relay().getRoutes()).find((r) => r.source === "fumi")!;
       expect(route.targets[0]).toMatchObject({ lastStatus: String(status) });
-      expect((await worker.fetch(await signedRequest(notification(), { id }))).status).toBe(200);
+      expect(await notify(id, notification())).toBe(true);
       expect(calls).toHaveLength(2);
       vi.restoreAllMocks();
     }
@@ -323,7 +260,7 @@ describe("forwarding", () => {
     const responses = [new Response(null, { status: 401 }), new Response(null, { status: 200 })];
     const { calls } = mockTarget(() => responses.shift()!);
     const id = "op_rejected";
-    expect((await worker.fetch(await signedRequest(notification(), { id }))).status).toBe(503);
+    expect(await notify(id, notification())).toBe(false);
     const entry = log.mock.calls
       .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>)
       .find((line) => line["event"] === "forward" && line["status"] === 401);
@@ -334,7 +271,7 @@ describe("forwarding", () => {
     });
     expect(JSON.stringify(log.mock.calls)).not.toContain("synthetic-key");
     expect(JSON.stringify(log.mock.calls)).not.toContain("/automations/");
-    expect((await worker.fetch(await signedRequest(notification(), { id }))).status).toBe(200);
+    expect(await notify(id, notification())).toBe(true);
     expect(calls).toHaveLength(2);
   });
 
@@ -349,8 +286,8 @@ describe("forwarding", () => {
       });
     });
     const id = "op_timeout";
-    expect((await worker.fetch(await signedRequest(notification(), { id }))).status).toBe(503);
-    expect((await worker.fetch(await signedRequest(notification(), { id }))).status).toBe(200);
+    expect(await notify(id, notification())).toBe(false);
+    expect(await notify(id, notification())).toBe(true);
     expect(calls).toHaveLength(2);
   });
 
@@ -365,8 +302,8 @@ describe("forwarding", () => {
       return new Response(null, { status: 200 });
     });
     const id = "op_network";
-    expect((await worker.fetch(await signedRequest(notification(), { id }))).status).toBe(503);
-    expect((await worker.fetch(await signedRequest(notification(), { id }))).status).toBe(200);
+    expect(await notify(id, notification())).toBe(false);
+    expect(await notify(id, notification())).toBe(true);
     expect(calls).toHaveLength(2);
   });
 });
@@ -479,16 +416,14 @@ describe("review cases", () => {
           request.signal.addEventListener("abort", () => reject(request.signal.reason));
         }),
     );
-    expect(
-      (await worker.fetch(await signedRequest(notification(), { id: "op_timeout-log" }))).status,
-    ).toBe(503);
+    expect(await notify("op_timeout-log", notification())).toBe(false);
     const entry = log.mock.calls
       .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>)
       .find((line) => line["event"] === "forward" && line["outcome"] !== undefined);
     expect(entry).toMatchObject({ outcome: "unknown", reason: "timeout" });
   });
 
-  it("answers 503 without a second send while the same delivery is in flight", async () => {
+  it("returns false without a second send while the same delivery is in flight", async () => {
     await activate("grok-a-inbox");
     let released = false;
     // The response is created inside the Relay's own I/O context once released.
@@ -497,12 +432,12 @@ describe("review cases", () => {
       return new Response(null, { status: 200 });
     });
     const id = "op_in-flight";
-    const first = worker.fetch(await signedRequest(notification(), { id }));
+    const first = notify(id, notification());
     await vi.waitFor(() => expect(calls).toHaveLength(1));
-    expect((await worker.fetch(await signedRequest(notification(), { id }))).status).toBe(503);
+    expect(await notify(id, notification())).toBe(false);
     expect(calls).toHaveLength(1);
     released = true;
-    expect((await first).status).toBe(200);
+    expect(await first).toBe(true);
   });
 
   it("refuses a streamed body over 64 KiB without a Content-Length", async () => {
@@ -517,30 +452,13 @@ describe("review cases", () => {
         }
       },
     });
-    const signed = await signedRequest(notification());
-    const request = new Request(signed.url, {
+    const request = new Request(MATRIX_URL, {
       method: "POST",
-      headers: signed.headers,
       body: stream,
       duplex: "half",
     } as RequestInit);
     expect(request.headers.get("content-length")).toBeNull();
     expect((await worker.fetch(request)).status).toBe(413);
-  });
-
-  it("refuses a timestamp more than 300 s in the future", async () => {
-    const future = await signedRequest(notification(), {
-      timestamp: Math.floor(Date.now() / 1000) + 301,
-    });
-    expect((await worker.fetch(future)).status).toBe(401);
-  });
-
-  it("answers 503 when the source secret is missing", async () => {
-    const ctx = createExecutionContext();
-    const request = await signedRequest(notification());
-    await expect(
-      handleIngress(request, { ...env, SOURCE_FUMI_SECRET: "not-a-secret" }, ctx, "fumi"),
-    ).rejects.toMatchObject({ status: 503 });
   });
 
   it("prunes delivery records older than 7 days", async () => {
@@ -553,9 +471,7 @@ describe("review cases", () => {
       );
     });
     const { calls } = mockTarget(() => new Response(null, { status: 200 }));
-    expect((await worker.fetch(await signedRequest(notification(), { id: "op_old" }))).status).toBe(
-      200,
-    );
+    expect(await notify("op_old", notification())).toBe(true);
     // The old record was pruned, so the delivery was sent again.
     expect(calls).toHaveLength(1);
   });
@@ -787,9 +703,9 @@ describe("configuration", () => {
   });
 
   // A Muse exchange may outlast fumi's timeout; docs/design.md says why that is safe.
-  it("gives no HTTP target of a webhook route a longer timeout than fumi allows", () => {
+  it("gives no HTTP target of a Service Binding route a longer timeout than fumi allows", () => {
     for (const [source, config] of Object.entries(SOURCES)) {
-      if (config.kind !== "webhook") continue;
+      if (config.kind !== "service-binding") continue;
       for (const target of ROUTES[source]!.targets) {
         if (TARGETS[target]!.auth === "muse-gadget") continue;
         expect(TARGETS[target]!.timeoutMs, target).toBeUndefined();
