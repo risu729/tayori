@@ -9,8 +9,8 @@
       "ignoreUnstable": false
     },
     {
-      "description": "Review TypeScript and the shared compiler configuration together.",
-      "matchPackageNames": ["typescript", "npm:typescript", "@risu729/tsconfigs", "@types/**"],
+      "description": "Review the type checker and the shared compiler configuration together.",
+      "matchPackageNames": ["tsrs", "@risu729/tsconfigs", "@types/**"],
       "groupName": "typescript"
     }
   ]
