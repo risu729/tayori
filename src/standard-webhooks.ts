@@ -2,7 +2,7 @@
  * exact body bytes. */
 import { LIMITS } from "./config.ts";
 
-const WEBHOOK_ID = /^[A-Za-z0-9_.:-]{1,256}$/;
+export const WEBHOOK_ID = /^[A-Za-z0-9_.:-]{1,256}$/;
 
 /** A `whsec_` secret: canonical base64 of 24 to 64 random bytes. */
 export function decodeSigningSecret(secret: unknown): Uint8Array<ArrayBuffer> | null {

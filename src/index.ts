@@ -3,6 +3,7 @@ import { HOST, MATRIX_PUSH_PATH } from "./config.ts";
 import { handleIngress, handleMatrixPush } from "./ingress.ts";
 import { handleMcp } from "./mcp.ts";
 
+export { FumiNotification } from "./ingress.ts";
 export { Relay } from "./relay.ts";
 
 function secured(response: Response): Response {

@@ -41,6 +41,10 @@ linked evidence.
 - [ ] Notify SMS: accept `sms_` IDs from fumi (this change), fumi sends them,
       the inbox bots' techo rules read them with `read_sms`, and one real SMS is
       forwarded end to end.
+- [ ] Take fumi's notifications without a signature over a Service Binding: add
+      the entrypoint `FumiNotification` (this change), fumi calls it
+      ([fumi#814](https://github.com/risu729/fumi/issues/814)), then remove
+      `/in/fumi` and `SOURCE_FUMI_SECRET`.
 
 ## Phase 2: agents wake each other
 
